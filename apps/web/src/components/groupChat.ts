@@ -20,7 +20,7 @@ type Delivery = ScopedThreadRef & {
   remaining: number;
   through: number;
 };
-type Chat = {
+export type Chat = {
   id: string;
   name: string;
   environmentId: ScopedThreadRef["environmentId"];
@@ -39,13 +39,10 @@ function load(): Chat[] {
   }
 }
 export const useChats = create<Chat[]>(load);
-const useSelection = create<{ id?: string }>(() => ({}));
-export const openChat = (id: string) => useSelection.setState({ id });
-export const closeChat = () => useSelection.setState({}, true);
-export function useOpenChat() {
-  const id = useSelection((s) => s.id);
-  return useChats((chats) => chats.find((chat) => chat.id === id));
-}
+export const groupChatRoute = (chatId: string) => ({
+  to: "/group-chat/$chatId" as const,
+  params: { chatId },
+});
 export function activeChat(id: string) {
   return useChats.getState().find((chat) => chat.id === id && !chat.ended);
 }
@@ -100,7 +97,6 @@ export function registerChat(
     messages: [],
     pending: [],
   });
-  openChat(group.id);
 }
 
 function transcript(chat: Chat, from = 0) {
@@ -151,7 +147,6 @@ export function endChat(id: string) {
   if (!chat || chat.ended) return;
   save({ ...chat, ended: true, pending: [] });
   for (const turn of chat.pending) void cancelGroupTurn(turn, turn.messageId).catch(reportFailure);
-  openChat(id);
 }
 
 async function reportFailure() {
@@ -219,8 +214,8 @@ function append(chat: Chat, text: string, sender?: Delivery) {
   }
 }
 
-export function postMessage(text: string) {
-  const chat = load().find((item) => item.id === useSelection.getState().id);
+export function postMessage(id: string, text: string) {
+  const chat = load().find((item) => item.id === id);
   if (chat && !chat.ended && text.trim()) append(chat, text.trim());
 }
 

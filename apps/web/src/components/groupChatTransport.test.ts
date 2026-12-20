@@ -143,8 +143,8 @@ it("includes the full ended chat on each participant's next request, even for a 
       { id: "room", name: "Design" },
       [ref, other].map((r) => ({ environmentId, id: r.threadId, title: r.threadId })),
     );
-    postMessage("Start");
-    postMessage("Finish");
+    postMessage("room", "Start");
+    postMessage("room", "Finish");
     expect(groupHistory(ref)).toEqual([]);
     endChat("room");
     const history = groupHistory(ref);

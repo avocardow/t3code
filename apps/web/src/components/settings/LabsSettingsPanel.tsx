@@ -1,4 +1,4 @@
-import { openChat, useChats } from "../groupChat";
+import { groupChatRoute, useChats } from "../groupChat";
 import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
@@ -164,6 +164,7 @@ function BoringSidebarRow() {
 
 function ThreadGroupsRow() {
   const [latest] = useChats();
+  const navigate = useNavigate();
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -184,7 +185,11 @@ function ThreadGroupsRow() {
       }
     >
       {latest && (
-        <Button variant="outline" size="sm" onClick={() => openChat(latest.id)}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void navigate(groupChatRoute(latest.id))}
+        >
           <T>Group chats</T>
         </Button>
       )}

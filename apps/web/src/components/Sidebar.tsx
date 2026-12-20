@@ -190,7 +190,7 @@ import {
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { cn, randomUUID } from "~/lib/utils";
-import { activeChat, endChat, registerChat } from "./groupChat";
+import { activeChat, endChat, groupChatRoute, registerChat } from "./groupChat";
 import {
   buildDraftActionMenuItems,
   buildGroupMenuItems,
@@ -3160,6 +3160,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (failed.length === 0) {
           clearSelection();
           registerChat(group, selectedThreads);
+          if (isMobile) setOpenMobile(false);
+          void router.navigate(groupChatRoute(group.id));
         } else {
           const moved = selectedThreads.filter(
             (thread) => !failed.some((change) => change.thread === thread),
@@ -4311,6 +4313,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 );
                                 if (!checkThreadOperations(members, undefined, messages)) return;
                                 endChat(outline.group.id);
+                                void router.navigate(groupChatRoute(outline.group.id));
                                 void setThreadGroups(ungrouped(members));
                                 return;
                               }

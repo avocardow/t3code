@@ -4,67 +4,60 @@ import { ArrowUpIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { useEnvironmentScope } from "../state/session";
-import { DialogWindow } from "./DialogWindow";
-import { closeChat, openChat, postMessage, useChats, useOpenChat } from "./groupChat";
+import { useNavigate } from "@tanstack/react-router";
+import { isElectron } from "../env";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import { SidebarInset } from "./ui/sidebar";
+import { type Chat, groupChatRoute, postMessage, useChats } from "./groupChat";
 import { Button } from "./ui/button";
-import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
+
 import { Select, SelectTrigger, SelectPopup, SelectItem } from "./ui/select";
 import { Textarea } from "./ui/textarea";
 
-type Chat = NonNullable<ReturnType<typeof useOpenChat>>;
-
-export function GroupChatDialog() {
-  const chat = useOpenChat();
-  if (!chat) return null;
+export function GroupChatView({ chat }: { chat: Chat }) {
   return (
-    <DialogWindow onWindowClosed={closeChat}>
-      <Dialog
-        open
-        onOpenChange={(open) => {
-          if (!open) closeChat();
-        }}
-      >
-        <DialogPopup className="h-[min(75dvh,40rem)] max-w-xl">
-          <DialogHeader>
-            <ChatSwitcher chat={chat} />
-          </DialogHeader>
-          <Conversation key={chat.id} chat={chat} />
-        </DialogPopup>
-      </Dialog>
-    </DialogWindow>
+    <SidebarInset role="main" className="h-dvh min-h-0 overflow-hidden">
+      <WorkspacePageHeader electron={isElectron}>
+        <ChatSwitcher chat={chat} />
+      </WorkspacePageHeader>
+      <Conversation key={chat.id} chat={chat} />
+    </SidebarInset>
   );
 }
 
 function ChatSwitcher({ chat }: { chat: Chat }) {
   const chats = useChats();
+  const navigate = useNavigate();
   const gt = useGT();
   return (
     <>
-      <DialogTitle>
+      <h1 className="shrink-0 text-sm font-medium max-sm:sr-only">
         <T>Group chat</T>
-      </DialogTitle>
-      <Select
-        value={chat.id}
-        onValueChange={(id) => {
-          if (id) openChat(id);
-        }}
-      >
-        <SelectTrigger size="sm" aria-label={gt`Switch group chat`}>
-          <span className="truncate">{chat.name}</span>
-        </SelectTrigger>
-        <SelectPopup>
-          {chats.map((room) => (
-            <SelectItem key={room.id} value={room.id}>
-              <span className="truncate">{room.name}</span>
-              {room.ended && (
-                <span className="text-muted-foreground">
-                  <T>Ended</T>
-                </span>
-              )}
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
+      </h1>
+      <div className="[-webkit-app-region:no-drag] min-w-0 max-w-[50%]">
+        <Select
+          value={chat.id}
+          onValueChange={(id) => {
+            if (id) void navigate(groupChatRoute(id));
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Switch group chat`}>
+            <span className="truncate">{chat.name}</span>
+          </SelectTrigger>
+          <SelectPopup>
+            {chats.map((room) => (
+              <SelectItem key={room.id} value={room.id}>
+                <span className="truncate">{room.name}</span>
+                {room.ended && (
+                  <span className="text-muted-foreground">
+                    <T>Ended</T>
+                  </span>
+                )}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </div>
       <p className="truncate text-xs text-muted-foreground">
         {chat.members.map((m) => m.handle).join(", ")}
       </p>
@@ -86,26 +79,38 @@ function Conversation({ chat }: { chat: Chat }) {
       <div
         ref={log}
         role="log"
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto border-y bg-muted/25 px-6 py-4 text-sm wrap-anywhere"
+        className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 py-6 text-sm leading-relaxed wrap-anywhere"
       >
-        {chat.messages.map(({ author, text }, index) => (
-          // oxlint-disable-next-line react/no-array-index-key -- messages are append-only and can be identical
-          <div key={index}>
-            <div className="mb-1 text-xs font-medium text-muted-foreground" dir="auto">
-              {author || <T>You</T>}
+        <div className="mx-auto w-full max-w-(--chat-content-max-width) space-y-6">
+          {chat.messages.map(({ author, text }, index) => (
+            <div
+              // oxlint-disable-next-line react/no-array-index-key -- messages are append-only and can be identical
+              key={index}
+              className={
+                author
+                  ? undefined
+                  : "ms-auto w-fit max-w-[80%] rounded-2xl bg-message px-4 py-2 text-message-foreground"
+              }
+            >
+              <div
+                className={author ? "mb-1 text-xs font-medium text-muted-foreground" : "sr-only"}
+                dir="auto"
+              >
+                {author || <T>You</T>}
+              </div>
+              <p className="whitespace-pre-wrap" dir="auto">
+                {text}
+              </p>
             </div>
-            <p className="whitespace-pre-wrap" dir="auto">
-              {text}
+          ))}
+          {chat.pending.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              <T>
+                Waiting for <Var>{chat.pending.map((p) => p.name).join(", ")}</Var>…
+              </T>
             </p>
-          </div>
-        ))}
-        {chat.pending.length > 0 && (
-          <p className="text-xs text-muted-foreground">
-            <T>
-              Waiting for <Var>{chat.pending.map((p) => p.name).join(", ")}</Var>…
-            </T>
-          </p>
-        )}
+          )}
+        </div>
       </div>
       {chat.ended ? (
         <p className="p-4 text-center text-sm text-muted-foreground">
@@ -147,13 +152,13 @@ function Composer({ chat }: { chat: Chat }) {
 
   function send() {
     if (!text.trim()) return;
-    postMessage(text.trim());
+    postMessage(chat.id, text.trim());
     input.current?.focus();
     setText("");
     setCaret(0);
   }
   return (
-    <div className="flex items-end gap-2 p-4">
+    <div className="mx-auto flex w-full max-w-(--chat-content-max-width) items-end gap-2 px-4 pb-6 pt-3">
       <div className="relative min-w-0 flex-1">
         {selected && (
           <div className="absolute inset-x-0 bottom-full z-10 mb-2 max-h-40 overflow-y-auto rounded-lg border bg-popover p-1 shadow-md">
@@ -181,7 +186,7 @@ function Composer({ chat }: { chat: Chat }) {
         )}
         <Textarea
           ref={input}
-          rows={1}
+          rows={2}
           value={text}
           aria-label={gt`Message`}
           placeholder={gt`Message the group or @mention a thread`}

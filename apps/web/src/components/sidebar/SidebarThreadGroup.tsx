@@ -1,3 +1,5 @@
+import { useNavigate, useLocation } from "@tanstack/react-router";
+import { useSidebarMobile } from "../ui/sidebar";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -42,7 +44,7 @@ import {
 } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { openChat, useIsChat } from "../groupChat";
+import { groupChatRoute, useIsChat } from "../groupChat";
 import { ThreadGroupIcon } from "../ProjectFavicon";
 import { projectIconTintClassName } from "../../projectIconColors";
 import {
@@ -266,6 +268,11 @@ export function SidebarThreadGroup(props: {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
   const isChat = useIsChat(group.id);
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const selected = useLocation({
+    select: (location) => location.pathname === "/group-chat/" + group.id,
+  });
   const settled = section === "settled";
   const snoozed = section === "snoozed";
   // Pinning promotes snoozed and settled threads, so those sections do not offer it.
@@ -404,13 +411,23 @@ export function SidebarThreadGroup(props: {
           section === "active" || section === "pinned" ? undefined : `shelf:${section}`
         }
         aria-expanded={isChat ? undefined : !collapsed}
-        onClick={isChat ? () => openChat(group.id) : props.onToggle}
+        aria-current={selected ? "page" : undefined}
+        onClick={
+          isChat
+            ? () => {
+                if (isMobile) setOpenMobile(false);
+                void navigate(groupChatRoute(group.id));
+              }
+            : props.onToggle
+        }
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          active
-            ? "text-sidebar-foreground"
-            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+          selected
+            ? "bg-sidebar-row-active text-sidebar-foreground"
+            : active
+              ? "text-sidebar-foreground"
+              : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
         {isChat ? null : chevron}
