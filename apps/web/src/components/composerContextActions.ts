@@ -2,6 +2,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { createContext, type MouseEvent } from "react";
 
 export interface ComposerContextActions {
+  groupChat?: boolean;
   environmentId: EnvironmentId | null;
   cwd?: string | undefined;
   projectId?: ProjectId | undefined;

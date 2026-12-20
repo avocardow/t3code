@@ -560,12 +560,13 @@ function ComposerPreviewAnnotationDetails({
 }
 
 function ComposerThreadContextChip(props: { record: ThreadContextRecord }) {
-  const { environmentId } = use(ComposerContextActionsContext);
-  const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const { environmentId, groupChat } = use(ComposerContextActionsContext);
+  const linkedEnvironments = useLinkedEnvironments(groupChat ? null : environmentId);
   return (
     <ThreadContextChip
       record={props.record}
       unreadable={
+        !groupChat &&
         environmentId !== null &&
         props.record.environmentId !== environmentId &&
         !linkedEnvironments.has(props.record.environmentId)

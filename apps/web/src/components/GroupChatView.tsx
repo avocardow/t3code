@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { randomUUID } from "../lib/utils";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type EnvironmentId,
@@ -13,7 +13,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { T, Var, useGT } from "gt-react";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTheme } from "~/hooks/useTheme";
 import { isElectron } from "../env";
 import {
@@ -21,51 +21,37 @@ import {
   awaitAttachmentUploads,
   getUploadedAttachments,
   releaseAttachmentUpload,
+  releaseDraftAttachments,
 } from "../lib/attachmentUploadQueue";
 import { useRightPanelStore } from "../rightPanelStore";
 import type { TimelineEntry } from "../session-logic";
-import { useDictationShortcut } from "../speech/useDictationShortcut";
-import { useEnvironmentSpeechInput } from "../speech/useEnvironmentSpeechInput";
-import { TextFieldDictationCover, TextFieldSpeechControls } from "../speech/useTextFieldSpeech";
 import { useEnvironmentIdentities } from "../state/environments";
-import { useProject, useQuietThreadShells } from "../state/entities";
-import { primaryServerKeybindingsAtom } from "../state/server";
+import { useProject, useQuietThreadShell, useQuietThreadShells } from "../state/entities";
+import { primaryServerKeybindingsAtom, providersIgnoringCheckedAtAtom } from "../state/server";
 import { useEnvironmentsWithScope } from "../state/session";
 import { buildThreadRouteParams } from "../threadRoutes";
-import {
-  ComposerPromptEditorTiptap,
-  type ComposerPromptEditorHandle,
-} from "./ComposerPromptEditorTiptap";
 import { openThreadGroupDialog } from "./ThreadGroupDialog";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { ChatCanvas, useThreadPanelLayout } from "./chat/ChatCanvas";
 import { ChatHeader } from "./chat/ChatHeader";
-import {
-  ComposerAttachButton,
-  ComposerAttachInput,
-  ComposerQueuedAttachmentRow,
-} from "./chat/ComposerAttachmentStrip";
-import { ComposerCommandMenu, composerSuggestionOptionId } from "./chat/ComposerCommandMenu";
-import { ComposerCommandMenuLayer } from "./chat/ComposerCommandMenuLayer";
-import { ComposerPrimaryActions } from "./chat/ComposerPrimaryActions";
-import { composerMainSurfaceClassName, ComposerSurface } from "./chat/ComposerSurface";
+import { ComposerSurface } from "./chat/ComposerSurface";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { ThreadPanelToggle } from "./chat/PanelLayoutControls";
 import { ThreadMessageTimeline } from "./chat/ReadOnlyThreadTimeline";
 import { ThreadDetailsCard } from "./chat/ThreadDetailsCard";
 import { createChatCanvasStore } from "./chat/canvasStore";
-import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "./composerContextPresentation";
+import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import { buildComposerPromptHistoryEntries } from "./chat/composerPromptHistory";
+import { useComposerDraftStore, useComposerThreadDraft } from "../composerDraftStore";
+import { useEnvironmentSettings } from "../hooks/useSettings";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { MarkdownMentions } from "./ChatMarkdown";
-import { groupMentionExtension, groupMentionMarkdown } from "./groupMentions";
-import { mentionedMembers, type Chat, postMessage } from "./groupChat";
-import {
-  prepareGroupFile,
-  metadata,
-  storeGroupFiles,
-  useGroupFileUrls,
-  deleteGroupFiles,
-  type GroupFile,
-} from "./groupChatFiles";
+import { groupMentionMarkdown } from "./groupMentions";
+import { mentionedMembers, type Chat, postMessage, stopChat } from "./groupChat";
+import { metadata, storeGroupFiles, useGroupFileUrls, deleteGroupFiles } from "./groupChatFiles";
 import { PopoverCreateHandle } from "./ui/popover";
 import { GroupChatDetails, memberAccent } from "./GroupChatDetails";
 import { SidebarInset } from "./ui/sidebar";
@@ -237,7 +223,7 @@ function Conversation({ chat }: { chat: Chat }) {
               <T>This group chat has ended.</T>
             </p>
           ) : (
-            allowed.size > 0 && <Composer chat={chat} scrollToEnd={scrollToEnd} />
+            allowed.size > 0 && <Composer entries={entries} chat={chat} scrollToEnd={scrollToEnd} />
           )
         }
       </ThreadMessageTimeline>
@@ -245,112 +231,54 @@ function Conversation({ chat }: { chat: Chat }) {
   );
 }
 
-function Composer({ chat, scrollToEnd }: { chat: Chat; scrollToEnd: () => void }) {
+const noop = () => {};
+
+function Composer({
+  chat,
+  scrollToEnd,
+  entries,
+}: {
+  chat: Chat;
+  scrollToEnd: () => void;
+  entries: TimelineEntry[];
+}) {
   const gt = useGT();
   const { resolvedTheme } = useTheme();
-  const form = useRef<HTMLFormElement>(null);
-  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
-  const listId = useId();
-  const environmentIdentities = useEnvironmentIdentities();
-  const [mentionExtension] = useState(() => groupMentionExtension(chat.members));
-  const [dismissed, setDismissed] = useState(false);
-  const [text, setText] = useState("");
-  const input = useRef<ComposerPromptEditorHandle>(null);
-  const [caret, setCaret] = useState(0);
-  const [index, setIndex] = useState(0);
-  const query = text.slice(0, caret).match(/(?:^|\s)@([^@\n]*)$/)?.[1];
-  const matches =
-    dismissed || query === undefined
-      ? []
-      : chat.members.filter((m) => m.handle.toLowerCase().includes(query.toLowerCase()));
-  const selected = matches[index] ?? matches[0];
-
-  function insert(handle: string) {
-    if (query === undefined) return;
-    const next = text.slice(0, caret - query.length) + handle + " ";
-    setText(next + text.slice(caret));
-    setCaret(next.length);
-    input.current?.focus();
-  }
+  const composer = useRef<ChatComposerHandle>(null);
+  const prompt = useRef("");
   const [busy, setBusy] = useState(false);
-  const ownerKey = "group-chat:" + chat.id;
-  const voice = useEnvironmentSpeechInput({
-    environmentId: chat.environmentId,
-    ownerKey,
-    label: chat.name,
-    readsActivity: false,
-    readDraft: () => ({
-      text,
-      selection: input.current?.readSelectionRange() ?? { start: caret, end: caret },
-    }),
-    commitDraft: (value, selection) => {
-      setText(value);
-      setCaret(selection.end);
-      input.current?.requestSelectionRange(value, selection);
-    },
-  });
-  const shortcutLabel = useDictationShortcut({
-    keybindings: useAtomValue(primaryServerKeybindingsAtom),
-    speech: voice,
-    disabled: busy,
-    terminalOpen: false,
-    modelPickerOpen: false,
-    targetRef: form,
-  });
-  const speech = { ...voice, ownerKey, shortcutLabel };
-  const picker = useRef<HTMLInputElement>(null);
-  const [files, setFiles] = useState<GroupFile[]>([]);
-  const previews = useRef(new Map<string, string>());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Revoke draft URLs on removal and unmount.
-  useEffect(() => {
-    const urls = previews.current;
-    for (const [id, url] of urls)
-      if (!files.some((f) => f.id === id)) {
-        URL.revokeObjectURL(url);
-        urls.delete(id);
-      }
-  }, [files]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release remaining previews when leaving this chat.
-  useEffect(() => {
-    const urls = previews.current;
-    return () => {
-      for (const url of urls.values()) URL.revokeObjectURL(url);
-    };
-  }, []);
-  async function pick(selectedFiles: File[]) {
-    if (busy) return;
-    if (files.length + selectedFiles.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-      toastManager.add({
-        type: "error",
-        title: gt`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
-      });
-      return;
-    }
-    setBusy(true);
-    try {
-      const added = await Promise.all(selectedFiles.map(prepareGroupFile));
-      if (!form.current) return;
-      for (const item of added)
-        if (item.type === "image") {
-          item.previewUrl = URL.createObjectURL(item.file);
-          previews.current.set(item.id, item.previewUrl);
-        }
-      setFiles((current) => [...current, ...added]);
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: gt`Group chat request failed`,
-        description: String(error),
-      });
-    } finally {
-      setBusy(false);
-      input.current?.focus();
-    }
+  const identities = useEnvironmentIdentities();
+  const [target] = useState(() => scopeThreadRef(chat.environmentId, ThreadId.make(chat.id)));
+  const draft = useComposerThreadDraft(target);
+  function groupText({
+    prompt,
+    threadContexts,
+  }: Pick<ReturnType<ChatComposerHandle["getSendContext"]>, "prompt" | "threadContexts">) {
+    return replaceComposerContextReferences(prompt, (ref) => {
+      if (ref.kind === "file" || ref.kind === "image") return "";
+      const record = threadContexts.find((r) => r.contextId === ref.contextId);
+      if (!record) return ref.label;
+      const member = chat.members.find(
+        (m) => m.id === record.threadId && m.environmentId === record.environmentId,
+      );
+      return member ? "@" + member.handle : formatThreadLink(record, record.title);
+    });
   }
-  function send() {
-    if (!busy) speech.submitAfterDictation((value) => void submit(value));
-  }
-  async function submit(value: string) {
+  // Scope workspace suggestions to the first recipient without moving the group draft.
+  const member = mentionedMembers(chat.members, groupText(draft))[0] ?? chat.members[0]!;
+  const { environmentId } = member;
+  const thread = useQuietThreadShell(scopeThreadRef(environmentId, member.id));
+  const project = useProject(thread ? { environmentId, projectId: thread.projectId } : null);
+  const cwd = thread?.worktreePath ?? project?.workspaceRoot ?? null;
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
+  const settings = useEnvironmentSettings(environmentId);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const focus = () => composer.current?.focusAtEnd();
+  async function submit() {
+    const context = composer.current?.getSendContext();
+    if (!context || busy) return;
+    const value = groupText(context);
+    const files = [...context.images, ...context.files];
     if (!value.trim() && !files.length) return;
     const ids = files.map((f) => f.id);
     const environments = new Set(
@@ -388,9 +316,19 @@ function Composer({ chat, scrollToEnd }: { chat: Chat; scrollToEnd: () => void }
         deleteGroupFiles(ids);
         return;
       }
-      setText("");
-      setCaret(0);
-      setFiles([]);
+      const store = useComposerDraftStore.getState();
+      const current = store.getComposerDraft(target);
+      if (
+        current?.prompt === context.prompt &&
+        current.images === context.images &&
+        current.files === context.files
+      ) {
+        store.clearComposerContent(target);
+        releaseDraftAttachments(files);
+        prompt.current = "";
+        composer.current?.resetCursorState({ prompt: "", cursor: 0 });
+        for (const image of context.images) URL.revokeObjectURL(image.previewUrl);
+      }
       scrollToEnd();
       await sent;
     } catch {
@@ -398,149 +336,135 @@ function Composer({ chat, scrollToEnd }: { chat: Chat; scrollToEnd: () => void }
     } finally {
       for (const id of uploadIds) releaseAttachmentUpload(id);
       setBusy(false);
-      input.current?.focus();
+      focus();
     }
   }
   return (
     <div className="chat-composer-lane pt-1.5 pb-4 sm:pt-2 sm:pb-5">
       <ComposerSurface.Shell>
         <ComposerSurface.Host>
-          <form
-            ref={form}
-            data-chat-composer-form="true"
-            className={composerMainSurfaceClassName()}
-            onSubmit={(event) => {
-              event.preventDefault();
-              send();
+          <ChatComposer
+            groupChat={{
+              name: chat.name,
+              participants: chat.members.map((m) => ({
+                type: "thread",
+                id: "group:" + m.handle,
+                thread: scopeThreadRef(m.environmentId, m.id),
+                label: m.handle,
+                description:
+                  identities.find((e) => e.environmentId === m.environmentId)?.label ?? "",
+              })),
             }}
-          >
-            <div className="relative px-4 pt-3.5 pb-2 sm:pt-4">
-              <div ref={setAnchor} />
-              {selected && (
-                <ComposerCommandMenuLayer anchor={anchor}>
-                  <ComposerCommandMenu
-                    listId={listId}
-                    composerFormRef={form}
-                    items={matches.map((member) => ({
-                      type: "thread",
-                      id: member.handle,
-                      thread: { environmentId: member.environmentId, threadId: member.id },
-                      label: member.handle,
-                      description:
-                        environmentIdentities.find(
-                          (env) => env.environmentId === member.environmentId,
-                        )?.label ?? "",
-                    }))}
-                    resolvedTheme={resolvedTheme}
-                    isLoading={false}
-                    triggerKind={null}
-                    activeItemId={selected.handle}
-                    onHighlightedItemChange={(id) =>
-                      setIndex(
-                        Math.max(
-                          0,
-                          matches.findIndex((m) => m.handle === id),
-                        ),
-                      )
-                    }
-                    onSelect={(item) => insert(item.label)}
-                    onDismiss={() => setDismissed(true)}
-                  />
-                </ComposerCommandMenuLayer>
-              )}
-              <ComposerAttachInput
-                ref={picker}
-                onPickFiles={(selectedFiles) => void pick(selectedFiles)}
-              />
-              {files.length > 0 && (
-                <div inert={busy}>
-                  <ComposerQueuedAttachmentRow
-                    environmentId={chat.environmentId}
-                    attachments={files.map((file) => ({
-                      attachment: metadata(file),
-                      url: file.type === "image" ? file.previewUrl : null,
-                    }))}
-                    onRemove={(id) => setFiles(files.filter((f) => f.id !== id))}
-                    onOpen={() => {}}
-                  />
-                </div>
-              )}
-              <TextFieldDictationCover speech={speech} inset="flush">
-                <ComposerPromptEditorTiptap
-                  editorRef={input}
-                  draftKey={chat.id}
-                  value={text}
-                  cursor={caret}
-                  contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
-                  skills={[]}
-                  disabled={busy || speech.freezesEditor}
-                  literalExtension={mentionExtension}
-                  literalText
-                  suggestionListId={listId}
-                  activeSuggestionId={
-                    selected ? composerSuggestionOptionId(listId, selected.handle) : undefined
-                  }
-                  ariaLabel={gt`Message ${{ title: chat.name }}`}
-                  placeholder={gt`Message the group or @mention a thread`}
-                  onPaste={(event) => {
-                    if (event.clipboardData.files.length) {
-                      event.preventDefault();
-                      void pick(Array.from(event.clipboardData.files));
-                    }
-                  }}
-                  onChange={(value, cursor) => {
-                    setText(value);
-                    setCaret(cursor);
-                    setDismissed(false);
-                    setIndex(0);
-                  }}
-                  onCommandKeyDown={(key, event) => {
-                    if (event.isComposing || event.shiftKey) return false;
-                    if (
-                      selected &&
-                      ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(key)
-                    ) {
-                      if (key === "Escape") setDismissed(true);
-                      else if (key === "Enter" || key === "Tab") insert(selected.handle);
-                      else
-                        setIndex(
-                          (index + (key === "ArrowDown" ? 1 : -1) + matches.length) %
-                            matches.length,
-                        );
-                      return true;
-                    }
-                    if (key !== "Enter") return false;
-                    send();
-                    return true;
-                  }}
-                />
-              </TextFieldDictationCover>
-            </div>
-            <div
-              data-chat-composer-footer="true"
-              className="flex min-w-0 items-center justify-end gap-2 px-2 pb-2"
-            >
-              <div className="mr-auto" inert={busy || voice.freezesEditor}>
-                <ComposerAttachButton onOpenPicker={() => picker.current?.click()} />
-              </div>
-              <TextFieldSpeechControls size="default" speech={speech} disabled={busy} />
-              <ComposerPrimaryActions
-                compact={false}
-                canOperateThread
-                pendingAction={null}
-                isRunning={false}
-                canInterrupt={false}
-                isSendBusy={busy}
-                sendDisabledReason={null}
-                isEnvironmentUnavailable={false}
-                isPreparingWorktree={false}
-                voiceInputActive={voice.blocksSubmission}
-                hasSendableContent={!!text.trim() || files.length > 0 || voice.blocksSubmission}
-                onPreviousPendingQuestion={() => {}}
-                onInterrupt={() => {}}
-              />
-            </div>
-          </form>
+            composerDraftTarget={target}
+            routeThreadRef={target}
+            routeKind="server"
+            draftId={null}
+            environmentId={environmentId}
+            canOperateThread
+            attachmentUploadsCapabilityKnown
+            supportsAttachmentUploads
+            supportsQuestionAttachments={false}
+            maxFileAttachmentBytes={PROVIDER_SEND_TURN_MAX_FILE_BYTES}
+            multipleModelSelections={null}
+            supportsMultipleModels={false}
+            onMultipleModelSelectionsChange={noop}
+            activeThreadId={target.threadId}
+            activeThread={undefined}
+            activeThreadRuns={[]}
+            readPromptHistory={() => ({
+              entries: buildComposerPromptHistoryEntries(
+                entries.flatMap((e) => (e.kind === "message" ? [e.message] : [])),
+              ),
+              earlier: null,
+            })}
+            forceExpandedOnMobile={false}
+            projectSelectionRequired={false}
+            phase={chat.pending.length ? "running" : "ready"}
+            canInterrupt={!!chat.pending.length}
+            isSendBusy={busy}
+            canResume={false}
+            sendDisabledReason={null}
+            isPreparingWorktree={false}
+            canSteer={false}
+            bannerItems={[]}
+            resumeCompactionTokens={null}
+            keepFullHistory={false}
+            onToggleKeepFullHistory={noop}
+            environmentUnavailable={null}
+            activePendingApproval={null}
+            pendingApprovals={[]}
+            onHeldRequestIdsChange={noop}
+            pendingUserInputs={[]}
+            activePendingIsResponding={false}
+            respondingRequestIds={[]}
+            runtimeMode={thread?.runtimeMode ?? "full-access"}
+            lockedProvider={null}
+            providerStatuses={[...resolveProvidersForCwd(providers, cwd)]}
+            providerCatalogKnown
+            activeProjectDefaultModelSelection={project?.defaultModelSelection}
+            activeThreadModelSelection={thread?.modelSelection}
+            activeProjectId={thread?.projectId ?? null}
+            compactThreadUnavailable
+            compactDisabled
+            resolvedTheme={resolvedTheme}
+            settings={settings}
+            keybindings={keybindings}
+            getShortcutContext={() => ({
+              terminalFocus: false,
+              terminalOpen: false,
+              previewFocus: false,
+              previewOpen: false,
+              composerFocus: true,
+              editableFocus: true,
+              turnRunning: chat.pending.length > 0,
+              modelPickerOpen: false,
+              isWeb: !isElectron,
+              isDesktop: isElectron,
+            })}
+            terminalOpen={false}
+            gitCwd={cwd}
+            pullRequestProjectId={thread?.projectId ?? null}
+            pullRequestRepository={sourceControlClients.repositorySelector(
+              project?.repositoryIdentity,
+            )}
+            threadPullRequests={thread?.pullRequests}
+            onComposerOverlayHeightChange={noop}
+            permissionsShownInStrip
+            promptRef={prompt}
+            composerImagesRef={useRef([])}
+            composerFilesRef={useRef([])}
+            composerTerminalContextsRef={useRef([])}
+            composerRef={composer}
+            onPageScrollKeyDown={() => false}
+            onPageScrollKeyUp={noop}
+            onPageScrollRelease={noop}
+            editingQueuedAttachments={null}
+            onRemoveEditingQueuedAttachment={noop}
+            onCompactContext={noop}
+            onSend={(event) => {
+              event?.preventDefault();
+              void submit();
+            }}
+            onSteerNextQueuedMessage={() => false}
+            onResume={noop}
+            onInterrupt={() => stopChat(chat.id)}
+            onSelectActivePendingUserInputOption={() => false}
+            onAdvanceActivePendingUserInput={noop}
+            onDismissActivePendingUserInput={noop}
+            onPreviousActivePendingUserInputQuestion={noop}
+            onChangeActivePendingUserInputCustomAnswer={noop}
+            onProviderModelSelect={noop}
+            onOpenProviderSetup={noop}
+            getModelDisabledReason={() => null}
+            handleRuntimeModeChange={noop}
+            focusComposer={focus}
+            scheduleComposerFocus={focus}
+            setThreadError={(_, error) => {
+              if (error) toastManager.add({ type: "error", title: error });
+            }}
+            onExpandImage={(preview) => openExpandedImagePreview(chat.id, preview, true)}
+            onFileOpen={noop}
+          />
         </ComposerSurface.Host>
       </ComposerSurface.Shell>
     </div>

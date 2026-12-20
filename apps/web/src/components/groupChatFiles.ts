@@ -1,52 +1,8 @@
-import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ChatAttachment,
-} from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import type { ComposerImageAttachment, ComposerFileAttachment } from "../composerDraftStore";
-import { prepareImageForAttachment } from "../lib/imageCompression";
-import { randomUUID } from "../lib/utils";
-import {
-  classifyComposerAttachmentFile,
-  composerFileAttachmentMimeType,
-  normalizeComposerImageFileMimeType,
-} from "./chat/composerAttachmentFiles";
 
 export type GroupFile = ComposerImageAttachment | ComposerFileAttachment;
-
-export async function prepareGroupFile(source: File): Promise<GroupFile> {
-  const type = classifyComposerAttachmentFile(source);
-  const id = randomUUID();
-  if (type === "image") {
-    const result = await prepareImageForAttachment(
-      normalizeComposerImageFileMimeType(source),
-      PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-    );
-    if (result.ok) {
-      const file = result.file;
-      return {
-        id,
-        type,
-        file,
-        name: file.name || "image",
-        sizeBytes: file.size,
-        mimeType: file.type,
-        previewUrl: "",
-      };
-    }
-  } else if (type === "file" && source.size <= PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
-    return {
-      id,
-      type,
-      file: source,
-      name: source.name,
-      sizeBytes: source.size,
-      mimeType: composerFileAttachmentMimeType(source),
-    };
-  }
-  throw new Error(source.name);
-}
 
 export function metadata({ id, type, name, sizeBytes, mimeType }: GroupFile): ChatAttachment {
   return { id, type, name, sizeBytes, mimeType };

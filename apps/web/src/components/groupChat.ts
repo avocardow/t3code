@@ -181,9 +181,13 @@ export function acknowledgeHistory(history: Chat[], ref: ScopedThreadRef) {
 }
 
 export function endChat(id: string) {
+  stopChat(id, true);
+}
+
+export function stopChat(id: string, ended = false) {
   const chat = load().find((item) => item.id === id);
   if (!chat || chat.ended) return;
-  save({ ...chat, ended: true, pending: [] });
+  save({ ...chat, ended, pending: [] });
   for (const turn of chat.pending) void cancelGroupTurn(turn, turn.messageId).catch(reportFailure);
 }
 
@@ -286,7 +290,7 @@ function append(
       ].join("\n\n");
       try {
         await sendGroupTurn(turn, prompt, turn.messageId, uploads?.get(turn.environmentId));
-        if (useChats.getState().find((c) => c.id === chat.id)?.ended)
+        if (!activeChat(chat.id)?.pending.some((p) => p.messageId === turn.messageId))
           await cancelGroupTurn(turn, turn.messageId);
       } catch {
         finish(chat.id, turn, "");
