@@ -74,12 +74,19 @@ export function GroupChatDetails({
   cwd: string | null;
 }) {
   const environments = new Set(chat.members.map((m) => m.environmentId));
+  const visible = useClientSettings(resolveThreadDetailsVisibility);
+  const tokensByAuthor = new Map<string, number>();
+  if (visible.usage)
+    for (const { author, tokens } of chat.messages)
+      if (tokens) tokensByAuthor.set(author, (tokensByAuthor.get(author) ?? 0) + tokens);
   return (
     <>
       {Array.from(environments, (environmentId) => (
         <EnvironmentDetails
           key={environmentId}
           environmentId={environmentId}
+          visible={visible}
+          tokensByAuthor={tokensByAuthor}
           mixed={environments.size > 1}
           chat={chat}
           members={members}
@@ -92,6 +99,8 @@ export function GroupChatDetails({
 }
 
 function EnvironmentDetails({
+  visible,
+  tokensByAuthor,
   environmentId,
   mixed,
   chat,
@@ -100,11 +109,12 @@ function EnvironmentDetails({
 }: Parameters<typeof GroupChatDetails>[0] & {
   environmentId: Chat["environmentId"];
   mixed: boolean;
+  visible: ReturnType<typeof resolveThreadDetailsVisibility>;
+  tokensByAuthor: ReadonlyMap<string, number>;
 }) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const label = useEnvironmentLabel(mixed ? environmentId : null);
-  const visible = useClientSettings(resolveThreadDetailsVisibility);
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const sources = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -114,9 +124,7 @@ function EnvironmentDetails({
   const rows = chat.members.map(({ id, handle, environmentId: host }, index) => {
     if (host !== environmentId) return null;
     const member = members[index];
-    const tokens = visible.usage
-      ? chat.messages.reduce((sum, m) => (m.author === handle ? sum + (m.tokens ?? 0) : sum), 0)
-      : 0;
+    const tokens = tokensByAuthor.get(handle) ?? 0;
     const selection = member?.modelSelection;
     const instance = member?.runtime?.providerInstanceId ?? selection?.instanceId;
     const provider = providers.find((p) => p.instanceId === instance);
@@ -126,7 +134,7 @@ function EnvironmentDetails({
       : selection
         ? formatModelSlugName(selection.model)
         : null;
-    if (instance) {
+    if (visible.usage && instance) {
       const slug = selection?.instanceId === instance ? selection.model : null;
       instances.set(
         instance,
@@ -213,17 +221,16 @@ function EnvironmentDetails({
   return (
     <>
       {rows}
-      {visible.usage &&
-        Array.from(instances, ([instance, model]) => (
-          <ThreadDetailsUsage
-            key={instance}
-            environmentId={environmentId}
-            providerInstanceId={instance}
-            model={model}
-            sources={sources ?? []}
-            cwd={cwd}
-          />
-        ))}
+      {Array.from(instances, ([instance, model]) => (
+        <ThreadDetailsUsage
+          key={instance}
+          environmentId={environmentId}
+          providerInstanceId={instance}
+          model={model}
+          sources={sources ?? []}
+          cwd={cwd}
+        />
+      ))}
     </>
   );
 }
@@ -315,18 +322,29 @@ function MemberContext({ member }: { member: EnvironmentThreadShell }) {
   );
 }
 
-function StoredContext({ member: { id, environmentId } }: { member: EnvironmentThreadShell }) {
+function useStoredContext(
+  { id, environmentId }: Pick<Member, "id" | "environmentId">,
+  enabled = true,
+) {
   const [usage, setUsage] = useState<ContextWindowSnapshot | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read usage metadata when the participant has no current local timeline.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read context metadata for a participant without opening its private timeline.
   useEffect(() => {
+    if (!enabled) return;
     let current = true;
-    void readGroupContext(scopeThreadRef(environmentId, id)).then((snapshot) => {
-      if (current) setUsage(snapshot);
-    });
+    void readGroupContext(scopeThreadRef(environmentId, id))
+      .then((snapshot) => {
+        if (current) setUsage(snapshot);
+      })
+      .catch(() => {});
     return () => {
       current = false;
     };
-  }, [environmentId, id]);
+  }, [enabled, environmentId, id]);
+  return usage;
+}
+
+function StoredContext({ member }: { member: EnvironmentThreadShell }) {
+  const usage = useStoredContext(member);
   return usage ? <ThreadDetailsContext usage={usage} /> : null;
 }
 
@@ -371,6 +389,12 @@ function ChatSwitcher({ chat }: { chat: Chat }) {
   );
 }
 
+function unseenLength(messages: Chat["messages"], from: number) {
+  let total = 0;
+  for (let i = from; i < messages.length; i++) total += messages[i]!.text.length;
+  return total;
+}
+
 export function RecipientChip({
   chat,
   member,
@@ -383,24 +407,10 @@ export function RecipientChip({
   const ref = scopeThreadRef(member.environmentId, member.id);
 
   const visible = useClientSettings(resolveThreadDetailsVisibility);
-  const [usage, setUsage] = useState<ContextWindowSnapshot | null>(null);
+  const usage = useStoredContext(member, visible.context);
   const gt = useGT();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the context snapshot once when a recipient is mentioned, never per keystroke.
-  useEffect(() => {
-    if (!visible.context) return;
-    let current = true;
-    void readGroupContext(scopeThreadRef(member.environmentId, member.id))
-      .then((snapshot) => {
-        if (current) setUsage(snapshot);
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [visible.context, member.id, member.environmentId]);
-  const chars = chat.messages
-    .slice(member.through ?? 0)
-    .reduce((n, m) => n + m.text.length, length);
+  const unseen = visible.context ? unseenLength(chat.messages, member.through ?? 0) : 0;
+  const chars = length + unseen;
   const warning =
     visible.context &&
     usage?.remainingTokens != null &&

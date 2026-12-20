@@ -391,11 +391,19 @@ export function startThreadNotifications(
         void getMessages().then(async (m) => {
           const group = state.raw.group && activeChat(state.raw.group.id);
           if (kind === "completion" && group?.muted && state.raw.latestRunId) {
+            if (
+              group.members.some(
+                (m) =>
+                  m.environmentId === environmentId &&
+                  m.id === threadId &&
+                  m.lastRunId === state.raw.latestRunId,
+              )
+            )
+              return;
             const ids = new Set<string>();
             for (const p of group.pending)
               if (p.environmentId === environmentId && p.threadId === threadId)
                 ids.add(p.messageId);
-            for (const m of group.messages) if (m.author && m.id) ids.add(m.id);
             if (
               ids.size &&
               (await matchesGroupRun({ environmentId, threadId }, state.raw.latestRunId, ids).catch(

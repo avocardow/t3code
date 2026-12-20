@@ -128,11 +128,12 @@ export function useSetThreadGroups() {
         }),
       ),
     );
+    const succeeded = new Set(
+      changes.filter((_, index) => results[index]?._tag === "Success").map((c) => c.thread),
+    );
     for (const set of [removed, added])
       for (const [id, threads] of set) {
-        const moved = threads.filter(
-          (t) => results[changes.findIndex((c) => c.thread === t)]?._tag === "Success",
-        );
+        const moved = threads.filter((t) => succeeded.has(t));
         if (moved.length) await changeParticipants(id, moved, set === removed);
       }
     const failed = results.find((result) => result._tag === "Failure");

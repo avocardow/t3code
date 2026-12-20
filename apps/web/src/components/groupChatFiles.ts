@@ -1,3 +1,4 @@
+import { groupStore } from "./groupChatStorage";
 import type { ChatAttachment } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import {
@@ -14,24 +15,7 @@ export function metadata({ id, type, name, sizeBytes, mimeType }: GroupFile): Ch
 }
 
 // The parent has no server thread to own assets. Keep bytes separate from transcript updates.
-async function filesTransaction(mode: IDBTransactionMode, run: (store: IDBObjectStore) => void) {
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("t3code:group-chat-files", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("files");
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
-  });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction("files", mode);
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
-      run(tx.objectStore("files"));
-    });
-  } finally {
-    db.close();
-  }
-}
+const filesTransaction = groupStore("files");
 
 export function storeGroupFiles(files: GroupFile[]) {
   return filesTransaction("readwrite", (store) => {
@@ -47,38 +31,30 @@ export function deleteGroupFiles(ids: string[]) {
 
 export function useGroupFileUrls(ids: string[]) {
   const key = JSON.stringify(ids);
-  const [urls, setUrls] = useState(new Map<string, string>());
+  const [urls, setUrls] = useState(() => new Map<string, string>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the object URLs for the local files visible in this chat.
   useEffect(() => {
-    if (key === "[]") return;
-    const files = new Map<string, File>();
+    const loaded = new Map<string, string>();
     let closed = false;
-    void filesTransaction("readonly", (store) => {
-      for (const id of JSON.parse(key)) {
-        const read = store.get(id);
-        read.onsuccess = () => {
-          if (read.result instanceof File) files.set(id, read.result);
-        };
-      }
-    })
-      .then(() => {
-        if (closed) return;
-        const loaded = new Map<string, string>();
-        for (const [id, file] of files) loaded.set(id, URL.createObjectURL(file));
-        setUrls(loaded);
+    if (key !== "[]")
+      void filesTransaction("readonly", (store) => {
+        for (const id of JSON.parse(key)) {
+          const read = store.get(id);
+          read.onsuccess = () => {
+            if (!closed && read.result instanceof File)
+              loaded.set(id, URL.createObjectURL(read.result));
+          };
+        }
       })
-      .catch(() => {});
+        .then(() => {
+          if (!closed) setUrls(loaded);
+        })
+        .catch(() => {});
     return () => {
       closed = true;
+      for (const url of loaded.values()) URL.revokeObjectURL(url);
     };
   }, [key]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Revoke URLs when their rendered attachments leave the timeline.
-  useEffect(
-    () => () => {
-      for (const url of urls.values()) URL.revokeObjectURL(url);
-    },
-    [urls],
-  );
   return urls;
 }
 

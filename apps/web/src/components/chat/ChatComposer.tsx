@@ -1571,41 +1571,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
   });
 
-  const composerMenuItems =
-    groupChat && composerTrigger
-      ? [
-          ...(composerTrigger.kind === "path"
-            ? [
-                ...groupChat.participants.filter((p) =>
-                  p.label.toLowerCase().includes(composerTrigger.query.toLowerCase()),
-                ),
-                ...("everyone".startsWith(composerTrigger.query.toLowerCase()) &&
-                !groupChat.participants.some((p) => p.label === "everyone") &&
-                groupChat.participants[0]
-                  ? [
-                      {
-                        ...groupChat.participants[0],
-                        id: "group-all-participants",
-                        label: "@everyone",
-                        description: groupChat.name,
-                      },
-                    ]
-                  : []),
-              ]
-            : []),
-          ...normalMenuItems.filter(
-            (item) =>
-              item.type !== "model" &&
-              item.type !== "slash-command" &&
-              !(
-                item.type === "thread" &&
-                groupChat.participants.some(
-                  (p) => scopedThreadKey(p.thread) === scopedThreadKey(item.thread),
-                )
-              ),
-          ),
-        ]
-      : normalMenuItems;
+  let composerMenuItems = normalMenuItems;
+  if (groupChat && composerTrigger) {
+    const { participants, name } = groupChat;
+    const keys = new Set(participants.map((p) => scopedThreadKey(p.thread)));
+    composerMenuItems = normalMenuItems.filter(
+      (item) =>
+        item.type !== "model" &&
+        item.type !== "slash-command" &&
+        (item.type !== "thread" || !keys.has(scopedThreadKey(item.thread))),
+    );
+    if (composerTrigger.kind === "path") {
+      const query = composerTrigger.query.toLowerCase();
+      const matches = participants.filter((p) => p.label.toLowerCase().includes(query));
+      const first = participants[0];
+      if (
+        first &&
+        "everyone".startsWith(query) &&
+        !participants.some((p) => p.label === "everyone")
+      ) {
+        matches.push({
+          ...first,
+          id: "group-all-participants",
+          label: "@everyone",
+          description: name,
+        });
+      }
+      composerMenuItems = [...matches, ...composerMenuItems];
+    }
+  }
   const composerMenuOpen = Boolean(composerTrigger);
   const composerMenuSearchKey = composerTrigger
     ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`

@@ -1228,7 +1228,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const history =
       freshArm || multipleModelSelections !== null || messageTextForSend.trimStart().startsWith("/")
         ? []
-        : groupHistory({ environmentId, threadId: threadIdForSend });
+        : await groupHistory({ environmentId, threadId: threadIdForSend });
     const outgoingMessageText = withGroupHistory(
       history,
       formatOutgoingPrompt({
@@ -1788,7 +1788,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
-        acknowledgeHistory(history, { environmentId, threadId: threadIdForSend });
+        await acknowledgeHistory(history, { environmentId, threadId: threadIdForSend });
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

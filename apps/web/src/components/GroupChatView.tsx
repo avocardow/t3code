@@ -8,7 +8,7 @@ import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type EnvironmentId,
-  MessageId,
+  type MessageId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -55,6 +55,7 @@ import { groupMentionMarkdown } from "./groupMentions";
 import {
   retryDelivery,
   expandEveryone,
+  orderedMessages,
   updateChat,
   mentionedMembers,
   type Chat,
@@ -192,47 +193,18 @@ function Conversation({ chat }: { chat: Chat }) {
   const urls = useGroupFileUrls(
     chat.messages.flatMap((m) => m.attachments?.map((a) => a.id) ?? []),
   );
-  const [entryCache] = useState(() => new Map<string, TimelineEntry>());
-  const messages = [
-    ...chat.messages.map((message, index) => ({
-      ...message,
-      position: message.position ?? index,
-      live: false,
-    })),
-    ...chat.pending.map((turn, index) => ({
-      id: turn.messageId,
-      author: turn.name,
-      text: "",
-      model: undefined,
-      attachments: undefined,
-      createdAt: turn.createdAt,
-      position: turn.position ?? chat.messages.length + index,
-      live: true,
-    })),
-  ].sort((a, b) => a.position - b.position);
-  const entries = messages.map(
-    ({
-      id: savedId,
-      author,
-      text,
-      model,
-      attachments,
-      createdAt = "",
-      live,
-      position,
-    }): TimelineEntry => {
-      const indexOfMember = author ? authors.findIndex((m) => m.handle === author) : -1;
-      const member = authors[indexOfMember];
-      const id = savedId ?? MessageId.make(chat.id + "-" + position);
-      const cacheKey = JSON.stringify([
-        id,
-        live,
-        chat.ended,
-        indexOfMember,
-        !!member && chat.members.includes(member),
-      ]);
-      const cached = entryCache.get(cacheKey);
-      if (cached && !attachments) return cached;
+  const [entryCache] = useState(
+    () => new Map<MessageId, Extract<TimelineEntry, { kind: "message" }>>(),
+  );
+  const byHandle = new Map(authors.map((member, index) => [member.handle, { member, index }]));
+  const entries = orderedMessages(chat, true).map(
+    ({ id, author, text, model, attachments, createdAt = "", live }): TimelineEntry => {
+      const speaker = byHandle.get(author);
+      const member = speaker?.member;
+      const replyChatId =
+        !chat.ended && speaker && speaker.index < chat.members.length ? chat.id : undefined;
+      const cached = entryCache.get(id);
+      if (cached && cached.message.groupAuthor?.replyChatId === replyChatId) return cached;
       const entry: TimelineEntry = {
         id,
         kind: "message",
@@ -247,11 +219,9 @@ function Conversation({ chat }: { chat: Chat }) {
             groupAuthor: {
               name: author,
               ...(live && { chatId: chat.id }),
-              ...(!chat.ended &&
-                member &&
-                chat.members.includes(member) && { replyChatId: chat.id }),
+              ...(replyChatId && { replyChatId }),
               model,
-              accent: memberAccent(member?.accent ?? indexOfMember),
+              accent: memberAccent(member?.accent ?? speaker?.index ?? -1),
               threadRef: member ? scopeThreadRef(member.environmentId, member.id) : null,
             },
           }),
@@ -263,7 +233,7 @@ function Conversation({ chat }: { chat: Chat }) {
           runId: author ? RunId.make(id) : null,
         },
       };
-      if (!attachments && !live) entryCache.set(cacheKey, entry);
+      if (!attachments && !live) entryCache.set(id, entry);
       return entry;
     },
   );

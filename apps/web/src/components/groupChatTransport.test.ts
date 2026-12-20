@@ -108,6 +108,8 @@ it("returns only the completed root reply for this prompt", async () => {
   expect(await readGroupTurn(ref, messageId)).toEqual({
     status: "done",
     text: "answer",
+    runId: run.id,
+    providerThreadId: run.providerThreadId,
     tokens: 42,
     model: "writing-model",
   });
@@ -222,17 +224,17 @@ it("includes the full ended chat on each participant's next request, even for a 
     await postMessage("room", "Start");
     await changeParticipants("room", [participant], true);
     await postMessage("room", "Finish");
-    expect(groupHistory(ref)).toEqual([]);
-    const left = groupHistory(guest);
+    expect(await groupHistory(ref)).toEqual([]);
+    const left = await groupHistory(guest);
     expect(left[0]?.messages.map((m) => m.text)).toEqual(["Start"]);
     await acknowledgeHistory(left, guest);
-    expect(groupHistory(guest)).toEqual([]);
+    expect(await groupHistory(guest)).toEqual([]);
     await endChat("room");
-    const history = groupHistory(ref);
+    const history = await groupHistory(ref);
     expect(withGroupHistory(history, "Continue")).toContain("Human: Start\n\nHuman: Finish");
     await acknowledgeHistory(history, ref);
-    expect(groupHistory(ref)).toEqual([]);
-    expect(withGroupHistory(groupHistory(other), "Continue")).toContain(
+    expect(await groupHistory(ref)).toEqual([]);
+    expect(withGroupHistory(await groupHistory(other), "Continue")).toContain(
       "Human: Start\n\nHuman: Finish",
     );
   } finally {

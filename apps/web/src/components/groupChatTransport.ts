@@ -18,6 +18,7 @@ import {
   type ChatAttachment,
   type MessageId,
   type OrchestrationV2Command,
+  type OrchestrationV2GetThreadProjectionInput,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -59,18 +60,26 @@ const projection = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
 });
 
-// A group can be opened before any of its individual timelines have been loaded.
-export async function readGroupContext({ environmentId, threadId }: ScopedThreadRef) {
+async function readProjection(
+  { environmentId, threadId }: ScopedThreadRef,
+  fields: NonNullable<OrchestrationV2GetThreadProjectionInput["fields"]>,
+) {
   const result = await runAtomCommand(appAtomRegistry, projection, {
     environmentId,
-    input: {
-      threadId,
-      fields: ["providerThreads", "providerTurns", "runs", "attempts"],
-      acceptPrunedOffWindowMessages: true,
-    },
+    input: { threadId, fields, acceptPrunedOffWindowMessages: true },
   });
-  if (result._tag === "Failure") return null;
-  const snapshot = result.value;
+  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+  return result.value;
+}
+
+// A group can be opened before any of its individual timelines have been loaded.
+export async function readGroupContext(ref: ScopedThreadRef) {
+  const snapshot = await readProjection(ref, [
+    "providerThreads",
+    "providerTurns",
+    "runs",
+    "attempts",
+  ]);
   const active = snapshot.providerThreads.find(
     (t) => t.id === snapshot.thread.activeProviderThreadId,
   );
@@ -117,44 +126,18 @@ export function selectGroupTurn<T extends ThreadStructureTurnItem>(
   };
 }
 
-async function loadTurn({ environmentId, threadId }: ScopedThreadRef, messageId: MessageId) {
-  const result = await runAtomCommand(appAtomRegistry, projection, {
-    environmentId,
-    input: {
-      threadId,
-      fields: ["runs", "messages", "turnItems", "providerTurns"],
-      acceptPrunedOffWindowMessages: true,
-    },
-  });
-  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-  const turn = selectGroupTurn(result.value, threadId, messageId);
-  if (!turn) return null;
-  const usage = turn.answer?.providerTurnId
-    ? result.value.providerTurns?.find((t) => t.id === turn.answer?.providerTurnId)?.tokenUsage
-    : undefined;
-  return {
-    ...turn,
-    ...(usage?.inputTokens !== undefined &&
-      usage.outputTokens !== undefined && { tokens: usage.inputTokens + usage.outputTokens }),
-  };
-}
-
 export async function readGroupTurn(
   ref: ScopedThreadRef,
   messageId: MessageId,
   confirmMissing = false,
-): Promise<{
-  status: "missing" | "pending" | "failed" | "done";
-  text: string;
-  tokens?: number;
-  model?: string;
-}> {
-  const turn = await loadTurn(ref, messageId);
+) {
+  const snapshot = await readProjection(ref, ["runs", "messages", "turnItems", "providerTurns"]);
+  const turn = selectGroupTurn(snapshot, ref.threadId, messageId);
   const failed = { status: "failed", text: "" } as const;
   if (turn?.steered) return failed;
   // The initial shell notification can arrive before dispatch commits.
-  if (!turn && confirmMissing) return { status: "missing", text: "" };
-  if (!turn || pending.has(turn.run.status)) return { status: "pending", text: "" };
+  if (!turn && confirmMissing) return { status: "missing" as const, text: "" };
+  if (!turn || pending.has(turn.run.status)) return { status: "pending" as const, text: "" };
   const { run, answer, messages } = turn;
   if (run.status !== "completed") return failed;
   if (answer?.type !== "assistant_message" || answer.streaming || answer.status !== "completed")
@@ -169,20 +152,26 @@ export async function readGroupTurn(
           !m.streaming,
       )?.text
     : answer.text;
-  return text?.trim()
-    ? {
-        status: "done",
-        text,
-        ...(turn.tokens !== undefined && { tokens: turn.tokens }),
-        model: run.modelSelection?.model,
-      }
-    : failed;
+  if (!text?.trim()) return failed;
+  const usage = snapshot.providerTurns?.find((t) => t.id === answer.providerTurnId)?.tokenUsage;
+  return {
+    status: "done" as const,
+    runId: run.id,
+    providerThreadId: run.providerThreadId,
+    text,
+    model: run.modelSelection?.model,
+    tokens:
+      usage?.inputTokens !== undefined && usage.outputTokens !== undefined
+        ? usage.inputTokens + usage.outputTokens
+        : undefined,
+  };
 }
 
 const pending = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
 export async function cancelGroupTurn(ref: ScopedThreadRef, messageId: MessageId) {
-  const turn = await loadTurn(ref, messageId);
+  const snapshot = await readProjection(ref, ["runs", "messages", "turnItems"]);
+  const turn = selectGroupTurn(snapshot, ref.threadId, messageId);
   if (!turn || turn.steered || !pending.has(turn.run.status)) return;
   await dispatch(ref, {
     type: turn.run.status === "queued" ? "queued-run.cancel" : "run.interrupt",
@@ -193,12 +182,6 @@ export async function cancelGroupTurn(ref: ScopedThreadRef, messageId: MessageId
 }
 
 export async function matchesGroupRun(ref: ScopedThreadRef, runId: string, ids: Set<string>) {
-  const result = await runAtomCommand(appAtomRegistry, projection, {
-    environmentId: ref.environmentId,
-    input: { threadId: ref.threadId, fields: ["runs"] },
-  });
-  return (
-    result._tag === "Success" &&
-    result.value.runs.some((r) => r.id === runId && ids.has(r.userMessageId))
-  );
+  const { runs } = await readProjection(ref, ["runs"]);
+  return runs.some((r) => r.id === runId && ids.has(r.userMessageId));
 }

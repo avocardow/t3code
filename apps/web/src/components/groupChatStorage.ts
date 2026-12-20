@@ -7,21 +7,33 @@ export const useChats = create<Chat[]>(() => []);
 let ready: Promise<void> | undefined;
 let channel: BroadcastChannel | undefined;
 
-function transaction(mode: IDBTransactionMode, action: (store: IDBObjectStore) => void) {
-  return new Promise<void>((resolve, reject) => {
-    const open = indexedDB.open("t3code:group-chats", 1);
-    open.onupgradeneeded = () => open.result.createObjectStore("chats", { keyPath: "id" });
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const db = open.result;
-      const tx = db.transaction("chats", mode);
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
-      action(tx.objectStore("chats"));
-      db.close();
-    };
-  });
+export function groupStore(name: "chats" | "files") {
+  const database = name === "chats" ? "t3code:group-chats" : "t3code:group-chat-files";
+  return (mode: IDBTransactionMode, run: (store: IDBObjectStore) => void) =>
+    new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open(database, 1);
+      open.onupgradeneeded = () =>
+        open.result.createObjectStore(name, name === "chats" ? { keyPath: "id" } : undefined);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        let tx: IDBTransaction | undefined;
+        try {
+          tx = db.transaction(name, mode);
+          tx.oncomplete = () => resolve();
+          tx.onabort = () => reject(tx?.error);
+          run(tx.objectStore(name));
+        } catch (error) {
+          tx?.abort();
+          reject(error);
+        } finally {
+          db.close();
+        }
+      };
+    });
 }
+
+const transaction = groupStore("chats");
 
 function publish(id: string, chat: Chat | null) {
   const others = useChats.getState().filter((c) => c.id !== id);

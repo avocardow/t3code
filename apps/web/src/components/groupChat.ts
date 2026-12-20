@@ -1,14 +1,8 @@
 import { markdownLinkExclusionRanges } from "@t3tools/shared/composerContextReferences";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import type {
-  ChatAttachment,
-  MessageId,
-  ScopedThreadRef,
-  ThreadGroup,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, MessageId } from "@t3tools/contracts";
+import type { ChatAttachment, ScopedThreadRef, ThreadGroup, ThreadId } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 import { editChat, loadChats, useChats } from "./groupChatStorage";
@@ -31,7 +25,8 @@ export type Member = {
   received?: boolean;
   leftAt?: number;
   through?: number;
-  providerThreadId?: string;
+  providerThreadId?: string | undefined;
+  lastRunId?: string;
 };
 type Delivery = ScopedThreadRef & {
   messageId: MessageId;
@@ -65,6 +60,7 @@ export type Chat = {
   read?: number;
   former?: Member[];
   replyLimit?: number;
+  nextPosition?: number;
 };
 
 export const groupChatRoute = (chatId: string) => ({
@@ -84,10 +80,28 @@ export function updateChat(id: string, change: (chat: Chat) => Chat | undefined)
   return editChat(id, (chat) => (chat ? change(chat) : undefined));
 }
 
+export function orderedMessages(chat: Chat, includePending = false) {
+  const messages = chat.messages.map((m, i) => ({
+    ...m,
+    id: m.id ?? MessageId.make(chat.id + "-" + (m.position ?? i)),
+    position: m.position ?? i,
+    live: false,
+  }));
+  if (includePending)
+    for (const turn of chat.pending)
+      messages.push({
+        id: turn.messageId,
+        author: turn.name,
+        text: "",
+        position: turn.position ?? messages.length,
+        live: true,
+        ...(turn.createdAt && { createdAt: turn.createdAt }),
+      });
+  return messages.sort((a, b) => a.position - b.position);
+}
+
 export function exportChat(chat: Chat) {
-  const ordered = chat.messages
-    .map((m, i) => ({ ...m, position: m.position ?? i }))
-    .sort((a, b) => a.position - b.position);
+  const ordered = orderedMessages(chat);
   return [
     "# " + chat.name,
     ...ordered.map((m) =>
@@ -188,9 +202,9 @@ export function registerChat(group: ThreadGroup, threads: readonly Participant[]
   );
 }
 
-function transcript(chat: Chat, from = 0) {
+function transcript(chat: Chat, from = 0, through?: number) {
   return chat.messages
-    .slice(from)
+    .slice(from, through)
     .map(
       ({ author, text, attachments }) =>
         (author || "Human") +
@@ -204,7 +218,8 @@ function isMember(m: Member, ref: ScopedThreadRef) {
   return m.environmentId === ref.environmentId && m.id === ref.threadId;
 }
 
-export function groupHistory(ref: ScopedThreadRef) {
+export async function groupHistory(ref: ScopedThreadRef) {
+  await loadChats().catch(reportFailure);
   return useChats.getState().flatMap((chat) => {
     const member = (chat.ended ? chat.members : [])
       .concat(chat.former ?? [])
@@ -338,10 +353,13 @@ function append(
   }
   const author = sender?.name ?? "";
   // Keep delivery order for context cursors, but reserve each bubble's place before replies arrive.
-  const position = [...chat.messages, ...chat.pending, ...(chat.failed ?? [])].reduce(
-    (next, item, index) => Math.max(next, (item.position ?? index) + 1),
-    0,
-  );
+  const position =
+    chat.nextPosition ??
+    [...chat.messages, ...chat.pending, ...(chat.failed ?? [])].reduce(
+      (next, item, index) => Math.max(next, (item.position ?? index) + 1),
+      0,
+    );
+  const firstSlot = sender?.position === undefined ? position + 1 : position;
   const createdAt = new Date().toISOString();
   const messages = [
     ...chat.messages,
@@ -365,7 +383,7 @@ function append(
     threadId: m.id,
     name: m.handle,
     createdAt,
-    position: position + index + 1,
+    position: firstSlot + index,
     messageId: newMessageId(),
     through: messages.length,
     from:
@@ -377,18 +395,26 @@ function append(
     attachments: uploads?.get(m.environmentId),
     remaining: Math.floor((budget - index - 1) / recipients.length),
   }));
-  const next = { ...chat, messages, pending: [...chat.pending, ...turns] };
-  return next;
+  return {
+    ...chat,
+    messages,
+    pending: [...chat.pending, ...turns],
+    nextPosition: firstSlot + turns.length,
+  };
 }
 
-async function deliver(chat: Chat, turns: Delivery[]) {
+// Each append advances the transcript cursor, so only its new deliveries have this cursor.
+async function deliver(
+  chat: Chat,
+  turns = chat.pending.filter((t) => t.through === chat.messages.length),
+) {
   await Promise.all(
     turns.map(async (turn) => {
       if (
         !readEnvironmentScope(turn.environmentId, AuthOrchestrationOperateScope) ||
         readThreadShell(turn)?.group?.id !== chat.id
       ) {
-        await finish(chat.id, turn, "");
+        await finish(chat.id, turn);
         return;
       }
       const prompt = [
@@ -399,62 +425,62 @@ async function deliver(chat: Chat, turns: Delivery[]) {
             .map((m) => "@" + m.handle)
             .join(", ") +
           ". Otherwise omit mentions. Do not send messages through tools.",
-        transcript({ ...chat, messages: chat.messages.slice(0, turn.through) }, turn.from),
+        transcript(chat, turn.from, turn.through),
       ].join("\n\n");
       try {
         await sendGroupTurn(turn, prompt, turn.messageId, turn.attachments);
         if (!activeChat(chat.id)?.pending.some((p) => p.messageId === turn.messageId))
           await cancelGroupTurn(turn, turn.messageId);
       } catch {
-        await finish(chat.id, turn, "");
+        await finish(chat.id, turn);
       }
     }),
   );
 }
 
 export async function postMessage(id: string, text: string, files: GroupFiles = {}) {
-  let offset = 0;
   const next = await updateChat(id, (chat) => {
     if (chat.ended || !(text.trim() || files.attachments?.length)) return;
-    offset = chat.pending.length;
     return append(chat, expandEveryone(chat.members, text.trim()), files);
   });
   if (!next) return false;
-  void deliver(next, next.pending.slice(offset)).catch(reportFailure);
+  void deliver(next).catch(reportFailure);
   return true;
 }
 
 async function finish(
   id: string,
   turn: Delivery,
-  text: string,
-  model?: string,
-  terminal = false,
-  tokens?: number,
+  result?: Awaited<ReturnType<typeof readGroupTurn>>,
 ) {
-  let offset = 0;
   const saved = await updateChat(id, (current) => {
     if (!current.pending.some((p) => p.messageId === turn.messageId)) return;
     const chat = {
       ...current,
       pending: current.pending.filter((p) => p.messageId !== turn.messageId),
     };
-    offset = chat.pending.length;
-    if (!text)
+    if (result?.status !== "done")
       return {
         ...chat,
-        failed: [...(chat.failed ?? []), terminal ? { ...turn, messageId: newMessageId() } : turn],
+        failed: [
+          ...(chat.failed ?? []),
+          result?.status === "failed" ? { ...turn, messageId: newMessageId() } : turn,
+        ],
       };
-    const member = chat.members.find((m) => isMember(m, turn));
-    if (member) {
-      member.through = Math.max(member.through ?? 0, turn.through);
-      const provider = readThreadShell(turn)?.activeProviderThreadId;
-      if (provider) member.providerThreadId = provider;
-    }
-    return append(chat, text, { sender: turn, model, tokens });
+    chat.members = chat.members.map((m) =>
+      isMember(m, turn) && (m.through ?? 0) <= turn.through
+        ? {
+            ...m,
+            through: turn.through,
+            lastRunId: result.runId,
+            providerThreadId: result.providerThreadId ?? undefined,
+          }
+        : m,
+    );
+    return append(chat, result.text, { sender: turn, model: result.model, tokens: result.tokens });
   });
   if (!saved) return;
-  if (text) await deliver(saved, saved.pending.slice(offset));
+  if (result?.status === "done") await deliver(saved);
   else void reportFailure();
 }
 
@@ -481,8 +507,8 @@ export function useGroupChatRouting() {
     const watching = new Map<MessageId, () => void>();
     function sync() {
       const pending = new Set<MessageId>();
-      for (const chat of useChats.getState())
-        for (const turn of chat.pending) {
+      for (const { id, pending: turns } of useChats.getState())
+        for (const turn of turns) {
           if (!connected.includes(turn.environmentId)) continue;
           pending.add(turn.messageId);
           if (watching.has(turn.messageId)) continue;
@@ -492,10 +518,6 @@ export function useGroupChatRouting() {
             if (!thread || threadRuntimeIsActive(thread.runtime)) return;
             const result = await readGroupTurn(turn, turn.messageId, confirmMissing);
             if (!watching.has(turn.messageId)) return;
-            if (result.status === "missing") {
-              await finish(chat.id, turn, "");
-              return;
-            }
             if (result.status === "pending") {
               // A window can close between committing the transcript and dispatching the turn.
               if (!confirmMissing && timer === undefined)
@@ -504,14 +526,7 @@ export function useGroupChatRouting() {
                 }, 30_000);
               return;
             }
-            await finish(
-              chat.id,
-              turn,
-              result.status === "done" ? result.text : "",
-              result.model,
-              true,
-              result.tokens,
-            );
+            await finish(id, turn, result);
           };
           const unsubscribe = appAtomRegistry.subscribe(
             environmentThreadShells.threadShellAtom(turn),
