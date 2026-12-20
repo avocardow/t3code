@@ -7,19 +7,37 @@ import {
   type ContextWindowSnapshot,
 } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { ProviderInstanceId } from "@t3tools/contracts";
-import { formatModelSlugName } from "@t3tools/shared/model";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import {
+  AuthOrchestrationOperateScope,
+  type ServerProvider,
+  type ProviderInstanceId,
+} from "@t3tools/contracts";
+import {
+  createModelSelection,
+  normalizeSelectionOptions,
+  formatModelSlugName,
+} from "@t3tools/shared/model";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { ArrowUpRightIcon, MessagesSquareIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronDownIcon, MessagesSquareIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { useClientSettings } from "../hooks/useSettings";
-import { useQuietThreadProjection, useQuietThreadVisibleTurnItems } from "../state/entities";
+import { useComposerDraftStore, composerTargetKey } from "../composerDraftStore";
+import { getCustomModelOptionsByInstance } from "../modelSelection";
+import { providerInstanceEntriesFor } from "../providerInstances";
+import { useEnvironmentScope } from "../state/session";
+import { useClientSettings, useEnvironmentSettings } from "../hooks/useSettings";
+import {
+  useProject,
+  useQuietThreadProjection,
+  useQuietThreadVisibleTurnItems,
+} from "../state/entities";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
+import { ProviderModelPicker } from "./chat/ProviderModelPicker";
+import { cancelHeldComposerSend } from "./chat/preparingComposerImages";
+import { useApplyThreadModelPick } from "./chat/useApplyThreadModelPick";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { ThreadDetailsSection } from "./chat/ThreadDetailsSection";
 import { ThreadDetailsContext, ThreadDetailsUsage } from "./chat/ThreadDetailsUsage";
@@ -38,6 +56,7 @@ export function GroupChatDetails({
   members: readonly (EnvironmentThreadShell | undefined)[];
   cwd: string | null;
 }) {
+  const canOperate = useEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(chat.environmentId));
   const sources = useAtomValue(
@@ -72,32 +91,29 @@ export function GroupChatDetails({
         showHeading={false}
       >
         <ThreadDetailsControl
-          multiline
           className="group/member"
           render={<Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} />}
         >
-          {provider ? (
-            <ProviderInstanceIcon
-              driverKind={provider.driver}
-              displayName={resolveProviderInstanceDisplayName(provider)}
-              acpRegistryIconUrl={provider.iconUrl}
-              iconClassName="size-4"
-            />
-          ) : (
-            <MessagesSquareIcon className="size-4" />
-          )}
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-foreground" dir="auto">
-              {handle}
-            </span>
-            {name && (
-              <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">
-                {name}
-              </span>
-            )}
+          <span className="min-w-0 flex-1 truncate text-foreground" dir="auto">
+            {handle}
           </span>
           <ArrowUpRightIcon className="size-3.5 text-muted-foreground opacity-0 group-hover/member:opacity-100 group-focus-visible/member:opacity-100" />
         </ThreadDetailsControl>
+        {member &&
+        provider &&
+        canOperate &&
+        !chat.ended &&
+        member.group?.id === chat.id &&
+        instance === selection?.instanceId ? (
+          <MemberModelPicker member={member} provider={provider} />
+        ) : (
+          name && (
+            <div className="flex items-center gap-2 px-2.5 pb-1 text-xs text-muted-foreground">
+              <MessagesSquareIcon className="size-4 shrink-0" />
+              <span className="truncate">{name}</span>
+            </div>
+          )
+        )}
         {visible.context && member && <MemberContext member={member} />}
       </ThreadDetailsSection>
     );
@@ -118,6 +134,64 @@ export function GroupChatDetails({
         ))}
       <ChatSwitcher chat={chat} />
     </>
+  );
+}
+
+function MemberModelPicker({
+  member,
+  provider,
+}: {
+  member: EnvironmentThreadShell;
+  provider: ServerProvider;
+}) {
+  const { environmentId, projectId, modelSelection } = member;
+  const project = useProject({ environmentId, projectId });
+  const cwd = member.worktreePath ?? project?.workspaceRoot ?? null;
+  const settings = useEnvironmentSettings(environmentId);
+  const providers = resolveProvidersForCwd([provider], cwd);
+  const applyPick = useApplyThreadModelPick();
+  const [saving, setSaving] = useState(false);
+  const { instanceId, model } = modelSelection;
+  // Changing provider connections needs a handoff in the individual thread.
+  return (
+    <ProviderModelPicker
+      environmentId={environmentId}
+      workspaceCwd={cwd}
+      activeInstanceId={instanceId}
+      model={model}
+      lockedProvider={provider.driver}
+      instanceEntries={providerInstanceEntriesFor(providers, settings, projectId)}
+      modelOptionsByInstance={getCustomModelOptionsByInstance(
+        settings,
+        providers,
+        instanceId,
+        model,
+      )}
+      size="xs"
+      popupAlign="end"
+      triggerClassName="w-full max-w-none sm:max-w-none px-2.5 text-start text-muted-foreground"
+      triggerSuffix={<ChevronDownIcon className="size-3.5 shrink-0" />}
+      disabled={saving}
+      onInstanceModelChange={async (nextInstance, slug) => {
+        if (saving || nextInstance !== instanceId || slug === model) return;
+        const target = scopeThreadRef(environmentId, member.id);
+        const store = useComposerDraftStore.getState();
+        const options = store.stickyOptionsByModelByProvider[instanceId]?.[slug];
+        const pick = normalizeSelectionOptions(
+          createModelSelection(instanceId, slug, options),
+          provider.driver,
+          providers[0]?.models.find((m) => m.slug === slug)?.capabilities,
+        );
+        cancelHeldComposerSend(composerTargetKey(target));
+        store.setModelSelection(target, pick, { explicit: true, replaceOptions: true });
+        setSaving(true);
+        try {
+          await applyPick(target);
+        } finally {
+          setSaving(false);
+        }
+      }}
+    />
   );
 }
 
