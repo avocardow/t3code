@@ -80,12 +80,19 @@ export async function readGroupContext(ref: ScopedThreadRef) {
     "runs",
     "attempts",
   ]);
+  return groupContext(snapshot);
+}
+
+export function groupContext(
+  snapshot: ThreadStructure,
+  items: Parameters<typeof deriveLatestContextWindowSnapshot>[0] = [],
+) {
   const active = snapshot.providerThreads.find(
     (t) => t.id === snapshot.thread.activeProviderThreadId,
   );
   if (!active) return null;
   return deriveLatestContextWindowSnapshot(
-    [],
+    items,
     latestProviderTurnTokenUsage(keptProviderTurns(snapshot), snapshot, active),
     active,
   );

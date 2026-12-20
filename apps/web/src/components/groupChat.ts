@@ -1,3 +1,4 @@
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { markdownLinkExclusionRanges } from "@t3tools/shared/composerContextReferences";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -21,7 +22,7 @@ export type Member = {
   environmentId: ScopedThreadRef["environmentId"];
   id: ThreadId;
   handle: string;
-  accent?: number;
+  accent?: number | undefined;
   received?: boolean;
   leftAt?: number;
   through?: number;
@@ -144,6 +145,10 @@ function participants(threads: readonly Participant[], existing: Member[] = []) 
   });
 }
 
+function participantKey({ environmentId, id }: Pick<Member, "environmentId" | "id">) {
+  return scopedThreadKey(scopeThreadRef(environmentId, id));
+}
+
 export async function changeParticipants(
   id: string,
   threads: readonly Participant[],
@@ -152,31 +157,28 @@ export async function changeParticipants(
   await updateChat(id, (chat) => {
     if (chat.ended) return;
     const former = chat.former ?? [];
-    const matches = (m: Member, t: Participant) =>
-      m.id === t.id && m.environmentId === t.environmentId;
+    const selected = new Set(threads.map(participantKey));
+    const matches = (m: Member) => selected.has(participantKey(m));
     if (!remove) {
-      const incoming = threads.filter((t) => !chat.members.some((m) => matches(m, t)));
-      if (!incoming.length) return;
-      const returning = former.filter((m) => incoming.some((t) => matches(m, t)));
+      const existing = [...chat.members, ...former];
+      const known = new Set(existing.map(participantKey));
       const added = participants(
-        incoming.filter((t) => !returning.some((m) => matches(m, t))),
-        [...chat.members, ...former],
+        threads.filter((t) => !known.has(participantKey(t))),
+        existing,
       );
-      const members = [
-        ...chat.members,
-        ...returning.map(({ id, environmentId, handle, accent }) => ({
-          id,
-          environmentId,
-          handle,
-          ...(accent !== undefined && { accent }),
-        })),
-        ...added,
-      ];
-      return { ...chat, members, former: former.filter((m) => !returning.includes(m)) };
+      const returning = former
+        .filter(matches)
+        .map(({ id, environmentId, handle, accent }) => ({ id, environmentId, handle, accent }));
+      if (!added.length && !returning.length) return;
+      return {
+        ...chat,
+        members: [...chat.members, ...returning, ...added],
+        former: former.filter((m) => !matches(m)),
+      };
     }
-    const leaving = chat.members.filter((m) => threads.some((t) => matches(m, t)));
-    const members = chat.members.filter((m) => !leaving.includes(m));
-    const keep = (t: Delivery) => !leaving.some((m) => isMember(m, t));
+    const leaving = chat.members.filter(matches);
+    const members = chat.members.filter((m) => !matches(m));
+    const keep = (t: Delivery) => !selected.has(scopedThreadKey(t));
     return {
       ...chat,
       members,
@@ -188,20 +190,19 @@ export async function changeParticipants(
 }
 
 export function registerChat(group: ThreadGroup, threads: readonly Participant[]) {
-  const members = participants(threads);
-  return editChat(group.id, (current) =>
-    current
-      ? undefined
-      : {
-          id: group.id,
-          name: group.name,
-          environmentId: threads[0]!.environmentId,
-          members,
-          ended: false,
-          messages: [],
-          pending: [],
-        },
-  );
+  return editChat(group.id, (current) => {
+    if (current) return;
+    const members = participants(threads);
+    return {
+      id: group.id,
+      name: group.name,
+      environmentId: threads[0]!.environmentId,
+      members,
+      ended: false,
+      messages: [],
+      pending: [],
+    };
+  });
 }
 
 function unseenMessages(
@@ -262,23 +263,16 @@ export function withGroupHistory(history: Chat[], text: string) {
 }
 
 export async function acknowledgeHistory(history: Chat[], ref: ScopedThreadRef) {
-  for (const record of history) {
-    await updateChat(record.id, (chat) => ({
+  const mark = (m: Member) => (isMember(m, ref) ? { ...m, received: true } : m);
+  for (const { id } of history)
+    await updateChat(id, (chat) => ({
       ...chat,
-      former: (chat.former ?? []).map((m) => (isMember(m, ref) ? { ...m, received: true } : m)),
-      members: chat.members.map((member) =>
-        isMember(member, ref) ? { ...member, received: true } : member,
-      ),
+      former: (chat.former ?? []).map(mark),
+      members: chat.members.map(mark),
     })).catch(reportFailure);
-  }
 }
 
-export function endChat(id: string) {
-  return stopChat(id, { ended: true }).then((saved) => {
-    if (saved) deleteGroupFiles(["draft/" + id]);
-    return saved;
-  });
-}
+export const endChat = (id: string) => stopChat(id, { ended: true });
 
 export async function stopChat(
   id: string,
@@ -291,6 +285,7 @@ export async function stopChat(
     if (!ended && !targets.length) return;
     return { ...chat, ended, pending: chat.pending.filter((p) => !targets.includes(p)) };
   }).catch(reportFailure);
+  if (saved && ended) deleteGroupFiles(["draft/" + id]);
   if (saved)
     await Promise.all(
       targets
@@ -349,22 +344,13 @@ type GroupFiles = {
   uploads?: ReadonlyMap<ScopedThreadRef["environmentId"], readonly ChatAttachment[]>;
 };
 
+type GroupResult = Awaited<ReturnType<typeof readGroupTurn>>;
 function append(
   chat: Chat,
   text: string,
-  {
-    sender,
-    providerThreadId,
-    tokens,
-    model,
-    uploads,
-    attachments = [],
-  }: GroupFiles & {
-    sender?: Delivery;
-    providerThreadId?: string | null | undefined;
-    tokens?: number | undefined;
-    model?: string | undefined;
-  },
+  { uploads, attachments = [] }: GroupFiles,
+  sender?: Delivery,
+  reply?: Extract<GroupResult, { status: "done" }>,
 ) {
   const targets = mentionedMembers(chat.members, text).filter(
     (m) => !sender || !isMember(m, sender),
@@ -391,9 +377,9 @@ function append(
     {
       author,
       text,
-      ...(model && { model }),
-      ...(providerThreadId && { providerThreadId }),
-      ...(tokens !== undefined && { tokens }),
+      ...(reply?.model && { model: reply.model }),
+      ...(reply?.providerThreadId && { providerThreadId: reply.providerThreadId }),
+      ...(reply?.tokens !== undefined && { tokens: reply.tokens }),
       ...(attachments.length && { attachments }),
       id: sender?.messageId ?? newMessageId(),
       position: sender?.position ?? position,
@@ -488,11 +474,7 @@ export async function postMessage(id: string, text: string, files: GroupFiles = 
   return !!next;
 }
 
-async function finish(
-  id: string,
-  turn: Delivery,
-  result?: Awaited<ReturnType<typeof readGroupTurn>>,
-) {
+async function finish(id: string, turn: Delivery, result?: GroupResult) {
   const saved = await schedule(id, (current) => {
     if (!current.pending.some((p) => p.messageId === turn.messageId)) return;
     const chat = {
@@ -517,12 +499,7 @@ async function finish(
           }
         : m,
     );
-    return append(chat, result.text, {
-      sender: turn,
-      providerThreadId: result.providerThreadId,
-      model: result.model,
-      tokens: result.tokens,
-    });
+    return append(chat, result.text, {}, turn, result);
   });
   if (saved && result?.status !== "done") void reportFailure();
 }

@@ -334,9 +334,6 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
-  const gt = useGT();
-  const author = message.groupAuthor;
-  const room = author?.replyChatId;
   return (
     <div
       className={cn(
@@ -355,27 +352,11 @@ function AssistantMessageMeta({
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
-      {author && room && !message.streaming && (
-        <SharedTooltipTrigger
-          label={gt`Reply to this response`}
-          render={
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost-muted"
-              aria-label={gt`Reply to this response`}
-              onClick={() => mentionParticipant(room, author.name)}
-            />
-          }
-        >
-          <ReplyIcon className="size-3" />
-        </SharedTooltipTrigger>
-      )}
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
-      {!message.streaming && projectedItem ? (
-        <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
+      {!message.streaming && (projectedItem || message.groupAuthor?.replyChatId) ? (
+        <AssistantReplyButton message={message} itemId={projectedItem?.sourceItemId} />
       ) : null}
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
@@ -392,13 +373,23 @@ function AssistantMessageMeta({
   );
 }
 
-function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemId: TurnItemId }) {
+function AssistantReplyButton({
+  message,
+  itemId,
+}: {
+  message: ChatMessage;
+  itemId: TurnItemId | undefined;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const { threadRef, onReplyToResponse } = ctx;
-  if (!threadRef || !onReplyToResponse || !message.text.trim()) return null;
+  const author = message.groupAuthor;
+  if (!author?.replyChatId && (!threadRef || !onReplyToResponse || !message.text.trim()))
+    return null;
 
   const reply = (ownerDocument: Document) => {
+    if (author?.replyChatId) return mentionParticipant(author.replyChatId, author.name);
+    if (!threadRef || !onReplyToResponse || !itemId) return;
     // The meta row can sit below trailing tool rows, so the message may be virtualized away.
     const source = [
       ...ownerDocument.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),

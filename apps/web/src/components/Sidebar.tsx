@@ -4307,29 +4307,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               void handleNewThread(projectRef, { group: outline.group });
                             }}
                             onEdit={async (kind) => {
-                              if (kind === "create-chat") {
-                                const all = readThreadShells().filter(
-                                  (t) => t.group?.id === outline.group.id && t.archivedAt === null,
+                              if (kind === "create-chat" || kind === "end-chat") {
+                                const group = outline.group;
+                                const ending = kind === "end-chat";
+                                const members = readThreadShells().filter(
+                                  (t) =>
+                                    t.group?.id === group.id && (ending || t.archivedAt === null),
                                 );
                                 if (
-                                  all.length < 2 ||
-                                  !checkThreadOperations(all, undefined, messages)
+                                  (!ending && members.length < 2) ||
+                                  !checkThreadOperations(members, undefined, messages)
                                 )
                                   return;
-                                if (await registerChat(outline.group, all)) {
+                                if (ending) {
+                                  if (!(await endChat(group.id))) return;
+                                  void setThreadGroups(ungrouped(members));
+                                } else {
+                                  if (!(await registerChat(group, members))) return;
                                   if (isMobile) setOpenMobile(false);
-                                  void router.navigate(groupChatRoute(outline.group.id));
                                 }
-                                return;
-                              }
-                              if (kind === "end-chat") {
-                                const members = readThreadShells().filter(
-                                  (t) => t.group?.id === outline.group.id,
-                                );
-                                if (!checkThreadOperations(members, undefined, messages)) return;
-                                if (!(await endChat(outline.group.id))) return;
-                                void router.navigate(groupChatRoute(outline.group.id));
-                                void setThreadGroups(ungrouped(members));
+                                void router.navigate(groupChatRoute(group.id));
                                 return;
                               }
                               const members = threads.filter(

@@ -713,7 +713,7 @@ export function SidebarThreadGroup(props: {
               onClick={() => props.onEdit("create-chat")}
             >
               <MessagesSquareIcon />
-              <T>Create group chat</T>
+              {gt`Create group chat`}
             </MenuItem>
           )}
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>

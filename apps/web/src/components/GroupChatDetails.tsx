@@ -1,12 +1,7 @@
 import { mentionParticipant } from "./groupChatReply";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  deriveLatestContextWindowSnapshot,
-  keptProviderTurns,
-  latestProviderTurnTokenUsage,
-  type ContextWindowSnapshot,
-} from "@t3tools/client-runtime/state/context-window";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
@@ -48,7 +43,7 @@ import { ThreadDetailsContext, ThreadDetailsUsage } from "./chat/ThreadDetailsUs
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
 import { type Chat, type Member, groupChatRoute, useChats } from "./groupChat";
-import { readGroupContext } from "./groupChatTransport";
+import { readGroupContext, groupContext } from "./groupChatTransport";
 import { Select, SelectTrigger, SelectPopup, SelectItem } from "./ui/select";
 
 const accents = [
@@ -64,15 +59,12 @@ export function memberAccent(index: number) {
   return accents[index % accents.length] ?? "[--speaker:var(--muted-foreground)]";
 }
 
-export function GroupChatDetails({
-  chat,
-  members,
-  cwd,
-}: {
+export function GroupChatDetails(props: {
   chat: Chat;
   members: readonly (EnvironmentThreadShell | undefined)[];
   cwd: string | null;
 }) {
+  const { chat } = props;
   const environments = new Set(chat.members.map((m) => m.environmentId));
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const tokensByAuthor = new Map<string, number>();
@@ -88,9 +80,7 @@ export function GroupChatDetails({
           visible={visible}
           tokensByAuthor={tokensByAuthor}
           mixed={environments.size > 1}
-          chat={chat}
-          members={members}
-          cwd={cwd}
+          {...props}
         />
       ))}
       <ChatSwitcher chat={chat} />
@@ -297,20 +287,15 @@ function MemberContext({ member }: { member: EnvironmentThreadShell }) {
   const ref = scopeThreadRef(member.environmentId, member.id);
   const projection = useQuietThreadProjection(ref)?.projection;
   const items = useQuietThreadVisibleTurnItems(ref);
-  const active = projection?.providerThreads.find(
-    (p) => p.id === projection.thread.activeProviderThreadId,
-  );
   const latest = member.latestRun;
   const current =
     !latest ||
     projection?.runs.some((run) => run.id === latest.runId && run.status === latest.status);
   const usage =
-    current && projection && active?.id === member.activeProviderThreadId
-      ? deriveLatestContextWindowSnapshot(
-          items,
-          latestProviderTurnTokenUsage(keptProviderTurns(projection), projection, active),
-          active,
-        )
+    current &&
+    projection &&
+    projection.thread.activeProviderThreadId === member.activeProviderThreadId
+      ? groupContext(projection, items)
       : null;
   if (usage) return <ThreadDetailsContext usage={usage} />;
   if (!member.activeProviderThreadId) return null;

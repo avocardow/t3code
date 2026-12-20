@@ -69,57 +69,33 @@ export function ReadOnlyThreadTimeline(props: {
     nodes: projection.nodes,
     plans: projection.plans,
   });
-  const activityRun = deriveThreadActivityRun(projection);
-  const runtime = deriveThreadStructureRuntime(projection);
-  const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
+  return (
+    <ThreadMessageTimeline {...props} entries={entries} footer={props.renderFooter?.(items)} />
+  );
+}
+
+type ReadOnlyProps = Parameters<typeof ReadOnlyThreadTimeline>[0];
+export function ThreadMessageTimeline(
+  props: Pick<ReadOnlyProps, "threadKey" | "children" | "onImageExpand" | "onFileOpen"> &
+    Partial<
+      Pick<ReadOnlyProps, "projection" | "historyControls" | "turnItemSource" | "renderHtmlRender">
+    > &
+    Pick<React.ComponentProps<typeof MessagesTimeline>, "citationScope" | "onCiteAssistantText"> & {
+      entries: readonly TimelineEntry[];
+      footer?: ReactNode;
+    },
+) {
+  const { threadKey, entries, projection } = props;
+  const listRef = useRef<LegendListRef | null>(null);
+  const { resolvedTheme } = useTheme();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const activityRun = projection ? deriveThreadActivityRun(projection) : null;
+  const runtime = projection ? deriveThreadStructureRuntime(projection) : null;
+  const runlessWorkStartedAt = projection ? deriveRunlessWorkStartedAt(projection) : null;
   const isWorking = derivePhase(runtime) === "running" || runlessWorkStartedAt !== null;
   const workStartedAt =
     deriveActiveWorkStartedAt(activityRun, runtime, null) ?? runlessWorkStartedAt;
   const runningRunId = runtime?.activeRunId ?? null;
-  return (
-    <ThreadMessageTimeline
-      {...props}
-      entries={entries}
-      runs={projection.runs}
-      activityRun={activityRun}
-      isWorking={isWorking}
-      workStartedAt={workStartedAt}
-      runningRunId={runningRunId}
-      footer={props.renderFooter?.(items)}
-    />
-  );
-}
-
-export function ThreadMessageTimeline(
-  props: {
-    threadKey: string;
-    entries: readonly TimelineEntry[];
-    runs?: OrchestrationV2ThreadProjection["runs"];
-    activityRun?: ReturnType<typeof deriveThreadActivityRun>;
-    runningRunId?: OrchestrationV2ThreadProjection["runs"][number]["id"] | null;
-    isWorking?: boolean;
-    workStartedAt?: string | null;
-    footer?: ReactNode;
-    children: (controls: { scrollToEnd: () => void }) => ReactNode;
-  } & Pick<React.ComponentProps<typeof MessagesTimeline>, "citationScope" | "onCiteAssistantText"> &
-    Partial<
-      Pick<
-        Parameters<typeof ReadOnlyThreadTimeline>[0],
-        "historyControls" | "turnItemSource" | "onImageExpand" | "onFileOpen" | "renderHtmlRender"
-      >
-    >,
-) {
-  const {
-    threadKey,
-    entries,
-    activityRun = null,
-    runningRunId = null,
-    isWorking = false,
-    workStartedAt = null,
-  } = props;
-  const listRef = useRef<LegendListRef | null>(null);
-  const { resolvedTheme } = useTheme();
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const follow = useTimelineFollow({
     legendListRef: listRef,
     composerTimelineInset: 0,
@@ -148,7 +124,7 @@ export function ThreadMessageTimeline(
             latestRun={activityRun}
             runningRunId={runningRunId}
             turnDiffSummaries={NO_TURN_DIFFS}
-            runs={props.runs ?? NO_TURN_DIFFS}
+            runs={projection?.runs ?? NO_TURN_DIFFS}
             {...(props.onCiteAssistantText && {
               onCiteAssistantText: props.onCiteAssistantText,
               citationScope: props.citationScope,
@@ -158,9 +134,9 @@ export function ThreadMessageTimeline(
             supportsConversationRollback={false}
             onRevertToTurnCount={ignore}
             isRevertingCheckpoint={false}
-            onImageExpand={props.onImageExpand ?? ignore}
-            onFileOpen={props.onFileOpen ?? ignore}
-            onFileDownload={props.onFileOpen ?? ignore}
+            onImageExpand={props.onImageExpand}
+            onFileOpen={props.onFileOpen}
+            onFileDownload={props.onFileOpen}
             {...(props.renderHtmlRender && { renderHtmlRender: props.renderHtmlRender })}
             {...(props.turnItemSource && { turnItemSource: props.turnItemSource })}
             historyControls={props.historyControls}

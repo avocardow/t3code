@@ -1,3 +1,4 @@
+import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { renderAssistantCitationsAsText } from "@t3tools/shared/assistantCitations";
 import { Button } from "./ui/button";
 import { useAtomValue } from "@effect/atom-react";
@@ -6,6 +7,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   AuthOrchestrationOperateScope,
+  type ScopedThreadRef,
   type ChatAttachment,
   type EnvironmentId,
   type MessageId,
@@ -13,7 +15,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, Var, useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 
 import { useEffect, useRef, useState } from "react";
 import { useTheme } from "~/hooks/useTheme";
@@ -38,7 +40,7 @@ import { ChatCanvas, useThreadPanelLayout } from "./chat/ChatCanvas";
 import { ChatHeader } from "./chat/ChatHeader";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
-import { ThreadPanelToggle } from "./chat/PanelLayoutControls";
+import { PanelLayoutControls } from "./chat/PanelLayoutControls";
 import { ThreadMessageTimeline } from "./chat/ReadOnlyThreadTimeline";
 import { ThreadDetailsCard } from "./chat/ThreadDetailsCard";
 import { createChatCanvasStore } from "./chat/canvasStore";
@@ -78,14 +80,11 @@ export function GroupChatView({ chat }: { chat: Chat }) {
   const [store] = useState(createChatCanvasStore);
   const [handle] = useState(PopoverCreateHandle);
   const anchor = useRef<HTMLDivElement>(null);
-  const ref = scopeThreadRef(chat.environmentId, ThreadId.make(chat.id));
-  const { threadPanelPresentation, threadPanelOpen } = useThreadPanelLayout(
-    store,
-    ref,
-    ref,
-    false,
-    null,
-  );
+  const ref = useActiveThreadRef({
+    environmentId: chat.environmentId,
+    id: ThreadId.make(chat.id),
+  })!;
+  const panel = useThreadPanelLayout(store, ref, ref, false, null);
   const shells = useQuietThreadShells();
   const members = chat.members.map((member) =>
     shells.find((t) => t.environmentId === member.environmentId && t.id === member.id),
@@ -136,15 +135,24 @@ export function GroupChatView({ chat }: { chat: Chat }) {
           }
         />
         <div ref={anchor} className="[-webkit-app-region:no-drag]">
-          <ThreadPanelToggle
-            threadPanelOpen={threadPanelOpen}
-            threadPanelPresentation={threadPanelPresentation}
+          <PanelLayoutControls
+            showTerminalControl={false}
+            showRightPanelControl={false}
+            terminalAvailable={false}
+            terminalOpen={false}
+            terminalShortcutLabel={null}
+            rightPanelAvailable={false}
+            rightPanelOpen={false}
+            rightPanelShortcutLabel={null}
+            onToggleTerminal={noop}
+            onToggleRightPanel={noop}
+            {...panel}
             threadPanelPopoverHandle={handle}
             threadPanelShortcutLabel={null}
             onToggleThreadPanel={() =>
               useRightPanelStore
                 .getState()
-                .setThreadPanelOpen(ref, threadPanelPresentation, !threadPanelOpen)
+                .setThreadPanelOpen(ref, panel.threadPanelPresentation, !panel.threadPanelOpen)
             }
           />
         </div>
@@ -157,7 +165,7 @@ export function GroupChatView({ chat }: { chat: Chat }) {
         composerOverlayElement={null}
       >
         <ExpandedImageDialogHost threadKey={chat.id} />
-        <Conversation key={chat.id} chat={chat} />
+        <Conversation key={chat.id} chat={chat} allowed={allowed} target={ref} />
         <ThreadDetailsCard threadRef={ref} anchor={anchor} handle={handle} contentKey={chat.id}>
           {() => (
             <GroupChatDetails
@@ -171,8 +179,14 @@ export function GroupChatView({ chat }: { chat: Chat }) {
     </SidebarInset>
   );
 }
-function Conversation({ chat }: { chat: Chat }) {
-  const allowed = useEnvironmentsWithScope(chat.members, AuthOrchestrationOperateScope);
+type ConversationProps = {
+  chat: Chat;
+  allowed: ReadonlySet<EnvironmentId>;
+  target: ScopedThreadRef;
+};
+function Conversation(props: ConversationProps) {
+  const { chat, allowed, target } = props;
+  const gt = useGT();
   const composer = useRef<ChatComposerHandle>(null);
   const authors = [...chat.members, ...(chat.former ?? [])];
   const renderMentions = groupMentionMarkdown(authors);
@@ -240,17 +254,14 @@ function Conversation({ chat }: { chat: Chat }) {
   return (
     <MarkdownMentions value={renderMentions}>
       <div role="status" className="sr-only">
-        {chat.pending.length > 0 && (
-          <T>
-            Waiting for <Var>{chat.pending.map((p) => p.name).join(", ")}</Var>…
-          </T>
-        )}
+        {chat.pending.length > 0 &&
+          gt`Waiting for ${{ names: chat.pending.map((p) => p.name).join(", ") }}…`}
       </div>
       <ThreadMessageTimeline
         threadKey={chat.id}
         {...(!chat.ended &&
           allowed.size && {
-            citationScope: scopeThreadRef(chat.environmentId, ThreadId.make(chat.id)),
+            citationScope: target,
             onCiteAssistantText: (citation, anchor) =>
               composer.current?.citeAssistantText(citation, anchor) ?? false,
           })}
@@ -275,7 +286,7 @@ function Conversation({ chat }: { chat: Chat }) {
               <Composer
                 composer={composer}
                 entries={entries}
-                chat={chat}
+                {...props}
                 scrollToEnd={scrollToEnd}
               />
             )
@@ -290,11 +301,12 @@ const noop = () => {};
 
 function Composer({
   composer,
+  allowed,
+  target,
   chat,
   scrollToEnd,
   entries,
-}: {
-  chat: Chat;
+}: ConversationProps & {
   scrollToEnd: () => void;
   entries: TimelineEntry[];
   composer: React.RefObject<ChatComposerHandle | null>;
@@ -305,9 +317,7 @@ function Composer({
   const prompt = useRef("");
   const [busy, setBusy] = useState(false);
   const identities = useEnvironmentIdentities();
-  const [target] = useState(() => scopeThreadRef(chat.environmentId, ThreadId.make(chat.id)));
   const draft = useComposerThreadDraft(target);
-  const allowed = useEnvironmentsWithScope(chat.members, AuthOrchestrationOperateScope);
   useGroupDraftFiles(target, draft.files);
   function groupText({
     prompt,
@@ -341,7 +351,6 @@ function Composer({
     const value = expandEveryone(chat.members, groupText(context));
     const files = [...context.images, ...context.files];
     if (!value.trim() && !files.length) return;
-    const ids = files.map((f) => f.id);
     const environments = new Set(
       files.length ? mentionedMembers(chat.members, value).map((m) => m.environmentId) : [],
     );
@@ -377,10 +386,7 @@ function Composer({
         attachments: files.map(metadata),
         uploads,
       });
-      if (!sent) {
-        deleteGroupFiles(ids);
-        return;
-      }
+      if (!sent) return;
       stored = false;
       const store = useComposerDraftStore.getState();
       const current = store.getComposerDraft(target);
@@ -397,9 +403,9 @@ function Composer({
       }
       scrollToEnd();
     } catch {
-      if (stored) deleteGroupFiles(ids);
       toastManager.add({ type: "error", title: gt`Group chat request failed` });
     } finally {
+      if (stored) deleteGroupFiles(files.map((f) => f.id));
       for (const id of uploadIds) releaseAttachmentUpload(id);
       setBusy(false);
       focus();
@@ -413,7 +419,7 @@ function Composer({
           className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"
         >
           <span className="truncate">
-            {turn.name} · <T>Group chat request failed</T>
+            {turn.name} · {gt`Group chat request failed`}
           </span>
           <Button
             disabled={!allowed.has(turn.environmentId)}
@@ -437,9 +443,7 @@ function Composer({
           {recipients.length ? (
             <div className="flex flex-wrap items-center gap-1">
               <span className="sr-only">
-                <T>
-                  To <Var>{recipients.map((m) => m.handle).join(", ")}</Var>
-                </T>
+                {gt`To ${{ names: recipients.map((m) => m.handle).join(", ") }}`}
               </span>
               {recipients.map((m) => (
                 <RecipientChip key={m.handle} member={m} chat={chat} length={preview.length} />
