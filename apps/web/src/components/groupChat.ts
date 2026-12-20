@@ -1,5 +1,6 @@
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import type { MessageId, ScopedThreadRef, ThreadGroup, ThreadId } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
@@ -7,6 +8,7 @@ import { create } from "zustand";
 import { newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell } from "../state/entities";
+import { readEnvironmentScope } from "../state/session";
 import { environmentThreadShells } from "../state/threads";
 import { cancelGroupTurn, readGroupTurn, sendGroupTurn } from "./groupChatTransport";
 import { toastManager } from "./ui/toast";
@@ -41,6 +43,15 @@ export function useOpenChat() {
 }
 export function useIsChat(id: string) {
   return useChats((chats) => chats.some((chat) => chat.id === id && !chat.ended));
+}
+
+export function clearGroupChatsEnvironment(environmentId: Chat["environmentId"]) {
+  const chats = load();
+  const remaining = chats.filter((chat) => chat.environmentId !== environmentId);
+  if (remaining.length === chats.length) return;
+  if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining));
+  else localStorage.removeItem(key);
+  useChats.setState(remaining, true);
 }
 
 function save(chat: Chat) {
@@ -124,6 +135,8 @@ async function reportFailure() {
 }
 
 function append(chat: Chat, text: string, sender?: Delivery) {
+  const canOperate = readEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
+  if (!canOperate && !sender) return;
   const depth = (sender?.depth ?? 0) + 1;
   const author = sender?.name ?? "";
   const messages = [...chat.messages, { author, text }];
@@ -134,7 +147,8 @@ function append(chat: Chat, text: string, sender?: Delivery) {
     const target = sorted.find(
       (m) => tail.startsWith(m.handle) && /^(?:$|[\s.,!?:;])/u.test(tail.slice(m.handle.length)),
     );
-    if (target && target.id !== sender?.threadId && depth <= 8) recipients.add(target);
+    if (canOperate && target && target.id !== sender?.threadId && depth <= 8)
+      recipients.add(target);
   }
   const turns = Array.from(recipients, (m) => ({
     environmentId: chat.environmentId,

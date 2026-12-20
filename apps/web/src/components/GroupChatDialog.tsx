@@ -1,7 +1,9 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { T, Var, useGT } from "gt-react";
 import { ArrowUpIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
+import { useEnvironmentScope } from "../state/session";
 import { DialogWindow } from "./DialogWindow";
 import { closeChat, openChat, postMessage, useChats, useOpenChat } from "./groupChat";
 import { Button } from "./ui/button";
@@ -71,6 +73,7 @@ function ChatSwitcher({ chat }: { chat: Chat }) {
 }
 
 function Conversation({ chat }: { chat: Chat }) {
+  const canOperate = useEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
   const log = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep new messages and pending replies in view
   useLayoutEffect(() => {
@@ -109,7 +112,7 @@ function Conversation({ chat }: { chat: Chat }) {
           <T>This group chat has ended.</T>
         </p>
       ) : (
-        <Composer chat={chat} />
+        canOperate && <Composer chat={chat} />
       )}
     </>
   );
