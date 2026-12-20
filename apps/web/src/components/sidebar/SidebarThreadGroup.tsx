@@ -42,6 +42,7 @@ import {
 } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { openChat, useIsChat } from "../groupChat";
 import { ThreadGroupIcon } from "../ProjectFavicon";
 import { projectIconTintClassName } from "../../projectIconColors";
 import {
@@ -256,7 +257,7 @@ export function SidebarThreadGroup(props: {
   timestampFormat: TimestampFormat;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
-  onEdit: (action: "rename" | "dissolve") => void;
+  onEdit: (action: "rename" | "dissolve" | "end-chat") => void;
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
@@ -264,6 +265,7 @@ export function SidebarThreadGroup(props: {
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
+  const isChat = useIsChat(group.id);
   const settled = section === "settled";
   const snoozed = section === "snoozed";
   // Pinning promotes snoozed and settled threads, so those sections do not offer it.
@@ -328,6 +330,9 @@ export function SidebarThreadGroup(props: {
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
   const [cutOffName, setCutOffName] = useState<string | null>(null);
+  const chevron = (
+    <ChevronDownIcon className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")} />
+  );
   const dragging = isDragging && !props.contextDrag;
   const offset = dragging ? (transform?.y ?? 0) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the lifted heading's offset to its member rows, so they move in the same frame
@@ -381,14 +386,25 @@ export function SidebarThreadGroup(props: {
         setMenuOpen(true);
       }}
     >
+      {isChat ? (
+        <button
+          type="button"
+          aria-label={group.name}
+          aria-expanded={!collapsed}
+          onClick={props.onToggle}
+          className="flex h-full w-6 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-sidebar-row-hover"
+        >
+          {chevron}
+        </button>
+      ) : null}
       <button
         type="button"
         data-sidebar-row={id}
         data-sidebar-parent={
           section === "active" || section === "pinned" ? undefined : `shelf:${section}`
         }
-        aria-expanded={!collapsed}
-        onClick={props.onToggle}
+        aria-expanded={isChat ? undefined : !collapsed}
+        onClick={isChat ? () => openChat(group.id) : props.onToggle}
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -397,9 +413,7 @@ export function SidebarThreadGroup(props: {
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
-        <ChevronDownIcon
-          className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
-        />
+        {isChat ? null : chevron}
         {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
         <SharedTooltipTrigger
           render={
@@ -497,7 +511,7 @@ export function SidebarThreadGroup(props: {
               }
             : {})}
         >
-          {destinations.length > 1 ? (
+          {isChat ? null : destinations.length > 1 ? (
             <MenuSub>
               <MenuSubTrigger>
                 <SquarePenIcon />
@@ -527,7 +541,7 @@ export function SidebarThreadGroup(props: {
               <T>New thread in group</T>
             </MenuItem>
           )}
-          <MenuSeparator />
+          {isChat ? null : <MenuSeparator />}
           {pinnable ? (
             <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
               {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
@@ -589,9 +603,12 @@ export function SidebarThreadGroup(props: {
             <PencilIcon />
             <T>Edit group</T>
           </MenuItem>
-          <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
+          <MenuItem
+            disabled={!props.canEdit}
+            onClick={() => props.onEdit(isChat ? "end-chat" : "dissolve")}
+          >
             <UngroupIcon />
-            <T>Ungroup threads</T>
+            {isChat ? <T>End group chat</T> : <T>Ungroup threads</T>}
           </MenuItem>
         </MenuPopup>
       </Menu>

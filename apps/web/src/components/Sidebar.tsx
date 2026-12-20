@@ -156,6 +156,7 @@ import {
 } from "../state/environments";
 import {
   readThreadShell,
+  readThreadShells,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
   useProjects,
@@ -188,7 +189,8 @@ import {
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
+import { endChat, registerChat } from "./groupChat";
 import {
   buildDraftActionMenuItems,
   buildGroupMenuItems,
@@ -3107,6 +3109,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...(groups
                 ? buildGroupMenuItems(
                     {
+                      selection: selectedThreads,
                       grouped: selectedThreads.some((thread) => thread.group),
                       groups,
                       disabled: !canOperateThreads(selectedThreads),
@@ -3148,6 +3151,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         !checkThreadOperations(actionTargets, isThreadTriageAction(clicked.value), messages)
       )
         return;
+      if (clicked.value === "create-group-chat") {
+        const id = randomUUID();
+        const group = { id, name: gt`Group chat ${{ suffix: id.slice(0, 4) }}` };
+        const failed = await setThreadGroups(selectedThreads.map((thread) => ({ thread, group })));
+        if (failed.length === 0) {
+          clearSelection();
+          registerChat(group, selectedThreads);
+        }
+        return;
+      }
       // Read again: a group can be renamed or removed while the menu is open.
       const joined = joinableGroups(selectedThreads)?.find(
         (g) => clicked.value === `group:${g.id}`,
@@ -4283,6 +4296,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               void handleNewThread(projectRef, { group: outline.group });
                             }}
                             onEdit={(kind) => {
+                              if (kind === "end-chat") {
+                                const members = readThreadShells().filter(
+                                  (t) => t.group?.id === outline.group.id,
+                                );
+                                if (!checkThreadOperations(members, undefined, messages)) return;
+                                endChat(outline.group.id);
+                                void setThreadGroups(ungrouped(members));
+                                return;
+                              }
                               const members = threads.filter(
                                 (t) => t.group?.id === outline.group.id && t.archivedAt === null,
                               );

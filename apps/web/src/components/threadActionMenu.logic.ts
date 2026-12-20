@@ -38,7 +38,7 @@ export type ThreadActionMenuId =
   | "delete";
 
 /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
-export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
+export type GroupMenuId = "groups" | "create-group-chat" | "group" | `group:${string}` | "ungroup";
 
 export type DraftActionMenuId =
   | "copy"
@@ -209,13 +209,33 @@ export function isThreadTriageAction(action: string): boolean {
 export function buildGroupMenuItems(
   state: {
     readonly grouped: boolean;
+    readonly selection?: readonly { readonly environmentId: string }[];
     readonly groups: ReadonlyArray<ThreadGroup>;
     readonly disabled?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
-  const { grouped, groups } = state;
+  const { grouped, groups, selection } = state;
   const lock = state.disabled ? { disabled: true } : {};
+  if (
+    !grouped &&
+    selection &&
+    selection.length >= 2 &&
+    selection.every((thread) => thread.environmentId === selection[0]!.environmentId)
+  ) {
+    return [
+      {
+        id: "groups",
+        label: resolve(msg("Group")),
+        icon: "list-tree",
+        ...lock,
+        children: [
+          { id: "group", label: resolve(msg("Add to group")), ...lock },
+          { id: "create-group-chat", label: resolve(msg("Create group chat")), ...lock },
+        ],
+      },
+    ];
+  }
   return [
     groups.length === 0
       ? {
