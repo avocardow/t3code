@@ -1,3 +1,4 @@
+import { openChat, useChats } from "../groupChat";
 import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
@@ -162,6 +163,7 @@ function BoringSidebarRow() {
 }
 
 function ThreadGroupsRow() {
+  const [latest] = useChats();
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -180,7 +182,13 @@ function ThreadGroupsRow() {
           aria-label={gt`Thread groups`}
         />
       }
-    />
+    >
+      {latest && (
+        <Button variant="outline" size="sm" onClick={() => openChat(latest.id)}>
+          <T>Group chats</T>
+        </Button>
+      )}
+    </SettingsRow>
   );
 }
 

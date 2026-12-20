@@ -23607,5 +23607,27 @@
   "1c62629150f90c20": "Alla repon som ägaren har",
   "d474542c17ada902": "Lägg till åsidosättning",
   "8077d6efcae6cf94": "Läser in ärenden",
-  "cd87cdd348f8dc82": "Kunde inte läsa in ärenden"
+  "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
+  "d26bc7b8b078eeef": "Byt gruppchatt",
+  "239e02315a53e240": "Meddelande",
+  "d2763488063de079": "Skriv till gruppen eller nämn en tråd med @",
+  "3c1b66a2c683daa3": "Skicka",
+  "9a75f9c7c4563673": "Gruppchatt",
+  "e3f44fcd68104395": "Avslutad",
+  "e2f5a3551c85ac34": "Du",
+  "6f70784974398b91": [
+    "Väntar på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "684755c2165a5fab": "Gruppchatten har avslutats.",
+  "089d3b6a982ea518": ["Gruppchatt ", ["suffix"]],
+  "da902952f66c7ea7": "Begäran i gruppchatten misslyckades",
+  "5e4ba6ce03a0548c": "Grupp",
+  "bdc55edd98955684": "Skapa gruppchatt",
+  "66794cb1a52a151b": "Gruppchattar",
+  "97a0be8bc36fc287": "Avsluta gruppchatt"
 }

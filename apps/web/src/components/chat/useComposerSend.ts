@@ -1,3 +1,4 @@
+import { groupHistory, withGroupHistory, acknowledgeHistory, hasGroupTurn } from "../groupChat";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1145,7 +1146,9 @@ export function useComposerSend(input: ComposerSendInput) {
       resumeCompactionTokens,
       keepFullHistory,
       phase,
-      dispatchMode,
+      dispatchMode: hasGroupTurn({ environmentId, threadId: threadIdForSend })
+        ? "queue"
+        : dispatchMode,
       freshContext: freshArm !== undefined,
     });
     if (missingWorktreeBaseBranch) {
@@ -1222,13 +1225,20 @@ export function useComposerSend(input: ComposerSendInput) {
     );
     const messageIdForSend = newMessageId();
     const messageCreatedAt = new Date().toISOString();
-    const outgoingMessageText = formatOutgoingPrompt({
-      provider: ctxSelectedProvider,
-      model: ctxSelectedModel,
-      models: ctxSelectedProviderModels,
-      effort: ctxSelectedPromptEffort,
-      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-    });
+    const history =
+      freshArm || multipleModelSelections !== null || messageTextForSend.trimStart().startsWith("/")
+        ? []
+        : groupHistory({ environmentId, threadId: threadIdForSend });
+    const outgoingMessageText = withGroupHistory(
+      history,
+      formatOutgoingPrompt({
+        provider: ctxSelectedProvider,
+        model: ctxSelectedModel,
+        models: ctxSelectedProviderModels,
+        effort: ctxSelectedPromptEffort,
+        text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      }),
+    );
     if (
       isCurrentRouteThread() &&
       composerRef.current?.validateProviderInput(outgoingMessageText) === false
@@ -1778,6 +1788,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        acknowledgeHistory(history, threadIdForSend);
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

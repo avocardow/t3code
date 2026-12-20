@@ -23774,5 +23774,27 @@
   "1c62629150f90c20": "Todos los repositorios de este propietario",
   "d474542c17ada902": "Añadir anulación",
   "8077d6efcae6cf94": "Cargando issues",
-  "cd87cdd348f8dc82": "No se pudieron cargar las issues"
+  "cd87cdd348f8dc82": "No se pudieron cargar las issues",
+  "d26bc7b8b078eeef": "Cambiar de chat de grupo",
+  "239e02315a53e240": "Mensaje",
+  "d2763488063de079": "Escribe al grupo o menciona un hilo con @",
+  "3c1b66a2c683daa3": "Enviar",
+  "9a75f9c7c4563673": "Chat de grupo",
+  "e3f44fcd68104395": "Finalizado",
+  "e2f5a3551c85ac34": "Tú",
+  "6f70784974398b91": [
+    "Esperando a ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "684755c2165a5fab": "Este chat de grupo ha finalizado.",
+  "089d3b6a982ea518": ["Chat de grupo ", ["suffix"]],
+  "da902952f66c7ea7": "Error en la solicitud del chat de grupo",
+  "5e4ba6ce03a0548c": "Grupo",
+  "bdc55edd98955684": "Crear chat de grupo",
+  "66794cb1a52a151b": "Chats de grupo",
+  "97a0be8bc36fc287": "Finalizar chat de grupo"
 }

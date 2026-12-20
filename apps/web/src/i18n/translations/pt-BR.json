@@ -23783,5 +23783,27 @@
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição",
   "8077d6efcae6cf94": "Carregando issues",
-  "cd87cdd348f8dc82": "Não foi possível carregar as issues"
+  "cd87cdd348f8dc82": "Não foi possível carregar as issues",
+  "d26bc7b8b078eeef": "Alternar conversa em grupo",
+  "239e02315a53e240": "Mensagem",
+  "d2763488063de079": "Envie uma mensagem ao grupo ou mencione uma conversa com @",
+  "3c1b66a2c683daa3": "Enviar",
+  "9a75f9c7c4563673": "Conversa em grupo",
+  "e3f44fcd68104395": "Encerrada",
+  "e2f5a3551c85ac34": "Você",
+  "6f70784974398b91": [
+    "Aguardando ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "684755c2165a5fab": "Esta conversa em grupo foi encerrada.",
+  "089d3b6a982ea518": ["Conversa em grupo ", ["suffix"]],
+  "da902952f66c7ea7": "Falha na solicitação da conversa em grupo",
+  "5e4ba6ce03a0548c": "Grupo",
+  "bdc55edd98955684": "Criar conversa em grupo",
+  "66794cb1a52a151b": "Conversas em grupo",
+  "97a0be8bc36fc287": "Encerrar conversa em grupo"
 }

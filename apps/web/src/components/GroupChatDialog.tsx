@@ -89,7 +89,7 @@ function Conversation({ chat }: { chat: Chat }) {
           // oxlint-disable-next-line react/no-array-index-key -- messages are append-only and can be identical
           <div key={index}>
             <div className="mb-1 text-xs font-medium text-muted-foreground" dir="auto">
-              {author}
+              {author || <T>You</T>}
             </div>
             <p className="whitespace-pre-wrap" dir="auto">
               {text}

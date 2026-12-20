@@ -23845,5 +23845,27 @@
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen",
   "8077d6efcae6cf94": "Issues werden geladen",
-  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden"
+  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
+  "d26bc7b8b078eeef": "Gruppenchat wechseln",
+  "239e02315a53e240": "Nachricht",
+  "d2763488063de079": "An die Gruppe schreiben oder einen Thread mit @ erwähnen",
+  "3c1b66a2c683daa3": "Senden",
+  "9a75f9c7c4563673": "Gruppenchat",
+  "e3f44fcd68104395": "Beendet",
+  "e2f5a3551c85ac34": "Du",
+  "6f70784974398b91": [
+    "Warten auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "684755c2165a5fab": "Dieser Gruppenchat wurde beendet.",
+  "089d3b6a982ea518": ["Gruppenchat ", ["suffix"]],
+  "da902952f66c7ea7": "Anfrage im Gruppenchat fehlgeschlagen",
+  "5e4ba6ce03a0548c": "Gruppe",
+  "bdc55edd98955684": "Gruppenchat erstellen",
+  "66794cb1a52a151b": "Gruppenchats",
+  "97a0be8bc36fc287": "Gruppenchat beenden"
 }

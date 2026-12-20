@@ -23466,5 +23466,27 @@
   "1c62629150f90c20": "All of this owner's repositories",
   "d474542c17ada902": "Add override",
   "8077d6efcae6cf94": "Loading issues",
-  "cd87cdd348f8dc82": "Could not load issues"
+  "cd87cdd348f8dc82": "Could not load issues",
+  "d26bc7b8b078eeef": "Switch group chat",
+  "239e02315a53e240": "Message",
+  "d2763488063de079": "Message the group or @mention a thread",
+  "3c1b66a2c683daa3": "Send",
+  "9a75f9c7c4563673": "Group chat",
+  "e3f44fcd68104395": "Ended",
+  "e2f5a3551c85ac34": "You",
+  "6f70784974398b91": [
+    "Waiting for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "684755c2165a5fab": "This group chat has ended.",
+  "089d3b6a982ea518": ["Group chat ", ["suffix"]],
+  "da902952f66c7ea7": "Group chat request failed",
+  "5e4ba6ce03a0548c": "Group",
+  "bdc55edd98955684": "Create group chat",
+  "66794cb1a52a151b": "Group chats",
+  "97a0be8bc36fc287": "End group chat"
 }
