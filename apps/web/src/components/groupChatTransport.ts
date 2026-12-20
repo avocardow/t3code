@@ -1,3 +1,7 @@
+import type {
+  ThreadStructure,
+  ThreadStructureTurnItem,
+} from "@t3tools/client-runtime/state/models";
 import {
   deriveLatestContextWindowSnapshot,
   keptProviderTurns,
@@ -78,6 +82,41 @@ export async function readGroupContext({ environmentId, threadId }: ScopedThread
   );
 }
 
+// Live previews and final delivery must apply the same private-turn and provider checks.
+export function selectGroupTurn<T extends ThreadStructureTurnItem>(
+  projection:
+    | (Pick<ThreadStructure, "runs" | "messages"> & { turnItems: readonly T[] })
+    | undefined,
+  threadId: ScopedThreadRef["threadId"],
+  messageId: MessageId,
+) {
+  const run = projection?.runs.find(
+    (r) => r.threadId === threadId && r.userMessageId === messageId,
+  );
+  if (!projection || !run) return null;
+  const items = projection.turnItems.filter((i) => i.threadId === threadId && i.runId === run.id);
+  const steered =
+    items.some((i) => i.type === "user_message" && i.messageId !== messageId) ||
+    projection.messages.some((m) => m.runId === run.id && m.role === "user" && m.id !== messageId);
+  if (steered || !items.some((i) => i.type === "user_message" && i.messageId === messageId))
+    return { run, steered, messages: projection.messages };
+  const last = items.findLast((i) => i.providerThreadId === run.providerThreadId);
+  const answer = items.findLast(
+    (i) =>
+      i.type === "assistant_message" &&
+      i.providerThreadId === run.providerThreadId &&
+      (i.phase === "final_answer" || i.phase === undefined) &&
+      !i.delivery,
+  );
+  return {
+    run,
+    steered,
+    messages: projection.messages,
+    thinking: last?.type === "reasoning" && last.streaming,
+    answer: answer?.type === "assistant_message" ? answer : undefined,
+  };
+}
+
 async function loadTurn({ environmentId, threadId }: ScopedThreadRef, messageId: MessageId) {
   const result = await runAtomCommand(appAtomRegistry, projection, {
     environmentId,
@@ -88,14 +127,7 @@ async function loadTurn({ environmentId, threadId }: ScopedThreadRef, messageId:
     },
   });
   if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-  const { runs, turnItems, messages } = result.value;
-  const run = runs.find((r) => r.threadId === threadId && r.userMessageId === messageId);
-  if (!run) return null;
-  const items = turnItems.filter((i) => i.threadId === threadId && i.runId === run.id);
-  const steered =
-    items.some((i) => i.type === "user_message" && i.messageId !== messageId) ||
-    messages.some((m) => m.runId === run.id && m.role === "user" && m.id !== messageId);
-  return { run, items, messages, steered };
+  return selectGroupTurn(result.value, threadId, messageId);
 }
 
 export async function readGroupTurn(
@@ -107,19 +139,8 @@ export async function readGroupTurn(
   if (turn?.steered) return failed;
   // The initial shell notification can arrive before dispatch commits.
   if (!turn || pending.has(turn.run.status)) return { status: "pending", text: "" };
-  const { run, items, messages } = turn;
-  if (
-    run.status !== "completed" ||
-    !items.some((i) => i.type === "user_message" && i.messageId === messageId)
-  )
-    return failed;
-  const answer = items.findLast(
-    (i) =>
-      i.type === "assistant_message" &&
-      i.providerThreadId === run.providerThreadId &&
-      (i.phase === "final_answer" || i.phase === undefined) &&
-      !i.delivery,
-  );
+  const { run, answer, messages } = turn;
+  if (run.status !== "completed") return failed;
   if (answer?.type !== "assistant_message" || answer.streaming || answer.status !== "completed")
     return failed;
   const text = answer.textOmitted

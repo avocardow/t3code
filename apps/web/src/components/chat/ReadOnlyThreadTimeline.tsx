@@ -15,6 +15,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
 import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { type TimelineEntry, deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
 import type { ChatFileAttachment } from "~/types";
@@ -117,6 +118,7 @@ export function ThreadMessageTimeline(
   } = props;
   const listRef = useRef<LegendListRef | null>(null);
   const { resolvedTheme } = useTheme();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const follow = useTimelineFollow({
     legendListRef: listRef,
     composerTimelineInset: 0,
@@ -160,7 +162,7 @@ export function ThreadMessageTimeline(
             activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
             markdownCwd={undefined}
             resolvedTheme={resolvedTheme}
-            timestampFormat="locale"
+            timestampFormat={timestampFormat}
             workspaceRoot={undefined}
             anchorMessageId={null}
             onAnchorReady={ignore}

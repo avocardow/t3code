@@ -75,6 +75,7 @@ export function isVideoAttachment(attachment: ChatFileAttachment): boolean {
 
 export interface ChatMessage {
   readonly groupAuthor?: {
+    chatId?: string;
     threadRef: ScopedThreadRef | null;
     name: string;
     model: string | undefined;

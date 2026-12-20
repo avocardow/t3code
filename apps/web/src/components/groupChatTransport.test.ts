@@ -142,6 +142,17 @@ it.each([
     [{ environmentId, input: { type, commandId: expect.any(String), threadId, runId: run.id } }],
   ]);
 });
+it("leaves a private steer running when a group request is stopped", async () => {
+  dispatch.mockClear();
+  snapshot.mockReturnValueOnce({
+    runs: [{ ...run, status: "running" }],
+    messages: [],
+    turnItems: [prompt, { ...prompt, messageId: "private" }, answer],
+  });
+  await cancelGroupTurn(ref, messageId);
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
 it("waits when the first shell read races ahead of dispatch", async () => {
   snapshot.mockReturnValueOnce({ runs: [], messages: [], turnItems: [] });
   expect(await readGroupTurn(ref, messageId)).toEqual({ status: "pending", text: "" });
@@ -200,7 +211,8 @@ it("includes the full ended chat on each participant's next request, even for a 
 });
 
 it("routes identical thread IDs to their own servers with server-local uploads", async () => {
-  const { registerChat, postMessage, hasGroupTurn, useChats } = await import("./groupChat");
+  const { registerChat, postMessage, hasGroupTurn, useChats, stopChat, activeChat } =
+    await import("./groupChat");
   const { makeThreadFixture } = await import("../test-fixtures");
   const group = { id: "multi", name: "Across machines" };
   const remote = EnvironmentId.make("remote");
@@ -250,6 +262,13 @@ it("routes identical thread IDs to their own servers with server-local uploads",
         environmentId: host,
         input: expect.objectContaining({ threadId, attachments }),
       });
+    const mac = activeChat(group.id)!.pending.find((p) => p.environmentId === environmentId)!;
+    const windows = activeChat(group.id)!.pending.filter((p) => p.environmentId === remote);
+    snapshot.mockReturnValueOnce({ runs: [], messages: [], turnItems: [] });
+    stopChat(group.id, { messageId: mac.messageId });
+    expect(activeChat(group.id)?.pending).toEqual(windows);
+    expect(hasGroupTurn(ref)).toBe(false);
+    expect(hasGroupTurn({ environmentId: remote, threadId })).toBe(true);
   } finally {
     useChats.setState(previous, true);
     read.mockRestore();

@@ -16,7 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, MessagesSquareIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -378,6 +378,12 @@ export const ChatHeader = memo(function ChatHeader({
           </>
         ) : null}
         <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+          {onEditGroup && (
+            <MessagesSquareIcon
+              aria-hidden
+              className="me-1.5 size-4 shrink-0 text-info-foreground"
+            />
+          )}
           {renamingTitle !== null ? (
             <input
               autoFocus

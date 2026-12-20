@@ -30,6 +30,8 @@ export type Member = {
 type Delivery = ScopedThreadRef & {
   messageId: MessageId;
   name: string;
+  createdAt?: string;
+  position?: number;
   remaining: number;
   through: number;
 };
@@ -40,6 +42,8 @@ export type Chat = {
   ended: boolean;
   members: Member[];
   messages: {
+    id?: MessageId;
+    position?: number;
     author: string;
     text: string;
     createdAt?: string;
@@ -181,14 +185,19 @@ export function acknowledgeHistory(history: Chat[], ref: ScopedThreadRef) {
 }
 
 export function endChat(id: string) {
-  stopChat(id, true);
+  stopChat(id, { ended: true });
 }
 
-export function stopChat(id: string, ended = false) {
+export function stopChat(
+  id: string,
+  { ended = false, messageId }: { ended?: boolean; messageId?: MessageId } = {},
+) {
   const chat = load().find((item) => item.id === id);
   if (!chat || chat.ended) return;
-  save({ ...chat, ended, pending: [] });
-  for (const turn of chat.pending) void cancelGroupTurn(turn, turn.messageId).catch(reportFailure);
+  const targets = chat.pending.filter((p) => !messageId || p.messageId === messageId);
+  if (!ended && !targets.length) return;
+  save({ ...chat, ended, pending: chat.pending.filter((p) => !targets.includes(p)) });
+  for (const turn of targets) void cancelGroupTurn(turn, turn.messageId).catch(reportFailure);
 }
 
 async function reportFailure() {
@@ -248,6 +257,12 @@ function append(
     return;
   }
   const author = sender?.name ?? "";
+  // Keep delivery order for context cursors, but reserve each bubble's place before replies arrive.
+  const position = [...chat.messages, ...chat.pending].reduce(
+    (next, item, index) => Math.max(next, (item.position ?? index) + 1),
+    0,
+  );
+  const createdAt = new Date().toISOString();
   const messages = [
     ...chat.messages,
     {
@@ -255,7 +270,9 @@ function append(
       text,
       ...(model && { model }),
       ...(attachments.length && { attachments }),
-      createdAt: new Date().toISOString(),
+      id: sender?.messageId ?? newMessageId(),
+      position: sender?.position ?? position,
+      createdAt,
     },
   ];
 
@@ -266,6 +283,8 @@ function append(
     environmentId: m.environmentId,
     threadId: m.id,
     name: m.handle,
+    createdAt,
+    position: position + index + 1,
     messageId: newMessageId(),
     through: messages.length,
     remaining: Math.floor((budget - index - 1) / recipients.length),

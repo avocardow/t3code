@@ -36,6 +36,7 @@ import {
 } from "../state/entities";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { GroupTurnActivity } from "./GroupTurnActivity";
 import { GroupMemberIdentity } from "./GroupMemberIdentity";
 import { ProviderModelPicker } from "./chat/ProviderModelPicker";
 import { cancelHeldComposerSend } from "./chat/preparingComposerImages";
@@ -128,6 +129,7 @@ function EnvironmentDetails({
       );
     }
     const ref = scopeThreadRef(environmentId, id);
+    const turn = chat.pending.find((p) => p.threadId === id && p.environmentId === environmentId);
     return (
       <ThreadDetailsSection
         key={id}
@@ -135,14 +137,28 @@ function EnvironmentDetails({
         title={handle}
         showHeading={false}
       >
-        <ThreadDetailsControl
-          className="group/member"
-          render={<Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} />}
-        >
-          <GroupMemberIdentity threadRef={ref} handle={handle} compact />
-          <ArrowUpRightIcon className="size-3.5 text-muted-foreground opacity-0 group-hover/member:opacity-100 group-focus-visible/member:opacity-100" />
-        </ThreadDetailsControl>
-        {label && <div className="truncate px-2.5 text-xs text-muted-foreground">{label}</div>}
+        <div className={memberAccent(index)}>
+          <ThreadDetailsControl
+            className="group/member bg-(--speaker)/7 dark:bg-(--speaker)/10"
+            render={<Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} />}
+          >
+            <GroupMemberIdentity threadRef={ref} handle={handle} compact />
+            <ArrowUpRightIcon className="size-3.5 text-muted-foreground opacity-0 group-hover/member:opacity-100 group-focus-visible/member:opacity-100" />
+          </ThreadDetailsControl>
+          {(turn || label) && (
+            <div className="flex items-center gap-1 px-2.5 text-xs text-muted-foreground">
+              {label && <span className="truncate">{label}</span>}
+              {turn && (
+                <GroupTurnActivity
+                  chatId={chat.id}
+                  thread={ref}
+                  messageId={turn.messageId}
+                  name={handle}
+                />
+              )}
+            </div>
+          )}
+        </div>
         {member &&
         provider &&
         canOperate &&

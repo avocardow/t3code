@@ -160,11 +160,37 @@ function Conversation({ chat }: { chat: Chat }) {
   const urls = useGroupFileUrls(
     chat.messages.flatMap((m) => m.attachments?.map((a) => a.id) ?? []),
   );
-  const entries = chat.messages.map(
-    ({ author, text, model, attachments, createdAt = "" }, index): TimelineEntry => {
+  const messages = [
+    ...chat.messages.map((message, index) => ({
+      ...message,
+      position: message.position ?? index,
+      live: false,
+    })),
+    ...chat.pending.map((turn, index) => ({
+      id: turn.messageId,
+      author: turn.name,
+      text: "",
+      model: undefined,
+      attachments: undefined,
+      createdAt: turn.createdAt,
+      position: turn.position ?? chat.messages.length + index,
+      live: true,
+    })),
+  ].sort((a, b) => a.position - b.position);
+  const entries = messages.map(
+    ({
+      id: savedId,
+      author,
+      text,
+      model,
+      attachments,
+      createdAt = "",
+      live,
+      position,
+    }): TimelineEntry => {
       const indexOfMember = author ? chat.members.findIndex((m) => m.handle === author) : -1;
       const member = chat.members[indexOfMember];
-      const id = MessageId.make(chat.id + "-" + index);
+      const id = savedId ?? MessageId.make(chat.id + "-" + position);
       return {
         id,
         kind: "message",
@@ -178,6 +204,7 @@ function Conversation({ chat }: { chat: Chat }) {
           ...(author && {
             groupAuthor: {
               name: author,
+              ...(live && { chatId: chat.id }),
               model,
               accent: memberAccent(indexOfMember),
               threadRef: member ? scopeThreadRef(member.environmentId, member.id) : null,
@@ -186,7 +213,7 @@ function Conversation({ chat }: { chat: Chat }) {
           text,
           createdAt,
           updatedAt: createdAt,
-          streaming: false,
+          streaming: live,
           // Each participant reply is a complete turn, even in final-answer-only mode.
           runId: author ? RunId.make(id) : null,
         },
@@ -195,6 +222,13 @@ function Conversation({ chat }: { chat: Chat }) {
   );
   return (
     <MarkdownMentions value={renderMentions}>
+      <div role="status" className="sr-only">
+        {chat.pending.length > 0 && (
+          <T>
+            Waiting for <Var>{chat.pending.map((p) => p.name).join(", ")}</Var>…
+          </T>
+        )}
+      </div>
       <ThreadMessageTimeline
         threadKey={chat.id}
         entries={entries}
@@ -207,15 +241,6 @@ function Conversation({ chat }: { chat: Chat }) {
           a.href = url;
           a.click();
         }}
-        footer={
-          chat.pending.length ? (
-            <p className="text-xs text-muted-foreground">
-              <T>
-                Waiting for <Var>{chat.pending.map((p) => p.name).join(", ")}</Var>…
-              </T>
-            </p>
-          ) : null
-        }
       >
         {({ scrollToEnd }) =>
           chat.ended ? (
