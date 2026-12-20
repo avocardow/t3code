@@ -83,7 +83,7 @@ export async function readGroupTurn(
     (i) =>
       i.type === "assistant_message" &&
       i.providerThreadId === run.providerThreadId &&
-      i.phase === "final_answer" &&
+      (i.phase === "final_answer" || i.phase === undefined) &&
       !i.delivery,
   );
   if (answer?.type !== "assistant_message" || answer.streaming || answer.status !== "completed")

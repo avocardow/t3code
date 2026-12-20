@@ -111,3 +111,47 @@ it("waits when the first shell read races ahead of dispatch", async () => {
   snapshot.mockReturnValueOnce({ runs: [], messages: [], turnItems: [] });
   expect(await readGroupTurn(ref, messageId)).toEqual({ status: "pending", text: "" });
 });
+
+it("consumes whole names and routes each mention only once", async () => {
+  const { mentionedMembers } = await import("./groupChat");
+  const members = ["Review @Backend", "Backend", "Review"].map((handle) => ({
+    handle,
+    name: handle,
+    id: ThreadId.make(handle),
+  }));
+  expect(mentionedMembers(members, "FYI a@Backend")).toEqual([]);
+  expect(mentionedMembers(members, "@Review @Backend please check @Review @Backend")).toEqual([
+    members[0],
+  ]);
+  expect(mentionedMembers(members, "@Backend @Review!")).toEqual([members[1], members[2]]);
+});
+
+it("includes the full ended chat on each participant's next request, even for a silent member", async () => {
+  const { registerChat, postMessage, endChat, groupHistory, acknowledgeHistory, withGroupHistory } =
+    await import("./groupChat");
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k),
+    setItem: (k: string, v: string) => store.set(k, v),
+  });
+  try {
+    const other = { environmentId, threadId: ThreadId.make("other") };
+    registerChat(
+      { id: "room", name: "Design" },
+      [ref, other].map((r) => ({ environmentId, id: r.threadId, title: r.threadId })),
+    );
+    postMessage("Start");
+    postMessage("Finish");
+    expect(groupHistory(ref)).toEqual([]);
+    endChat("room");
+    const history = groupHistory(ref);
+    expect(withGroupHistory(history, "Continue")).toContain("Human: Start\n\nHuman: Finish");
+    acknowledgeHistory(history, threadId);
+    expect(groupHistory(ref)).toEqual([]);
+    expect(withGroupHistory(groupHistory(other), "Continue")).toContain(
+      "Human: Start\n\nHuman: Finish",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

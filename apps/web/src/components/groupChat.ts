@@ -12,7 +12,7 @@ import { cancelGroupTurn, readGroupTurn, sendGroupTurn } from "./groupChatTransp
 import { toastManager } from "./ui/toast";
 
 type Member = { id: ThreadId; name: string; handle: string; received?: boolean };
-type Delivery = ScopedThreadRef & { messageId: MessageId; name: string; depth: number };
+type Delivery = ScopedThreadRef & { messageId: MessageId; name: string; remaining: number };
 type Chat = {
   id: string;
   name: string;
@@ -49,7 +49,10 @@ function save(chat: Chat) {
   useChats.setState(chats, true);
 }
 
-export function registerChat(group: ThreadGroup, threads: readonly EnvironmentThreadShell[]) {
+export function registerChat(
+  group: ThreadGroup,
+  threads: readonly Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">[],
+) {
   const handles = new Set<string>(["Human"]);
   const members = threads.map(({ id, title }) => {
     const name = title.trim().replace(/\s+/gu, " ") || id;
@@ -123,25 +126,36 @@ async function reportFailure() {
   toastManager.add({ type: "error", title: m(msg("Group chat request failed")) });
 }
 
-function append(chat: Chat, text: string, sender?: Delivery) {
-  const depth = (sender?.depth ?? 0) + 1;
-  const author = sender?.name ?? "";
-  const messages = [...chat.messages, { author, text }];
+export function mentionedMembers(members: readonly Member[], text: string) {
   const recipients = new Set<Member>();
-  const sorted = [...chat.members].sort((a, b) => b.handle.length - a.handle.length);
+  const sorted = [...members].sort((a, b) => b.handle.length - a.handle.length);
+  let end = 0;
   for (const match of text.matchAll(/(?<!\S)@/gu)) {
+    if (match.index < end) continue;
     const tail = text.slice(match.index + 1);
     const target = sorted.find(
       (m) => tail.startsWith(m.handle) && /^(?:$|[\s.,!?:;])/u.test(tail.slice(m.handle.length)),
     );
-    if (target && target.id !== sender?.threadId && depth <= 8) recipients.add(target);
+    if (target) {
+      recipients.add(target);
+      end = match.index + 1 + target.handle.length;
+    }
   }
-  const turns = Array.from(recipients, (m) => ({
+  return [...recipients];
+}
+
+function append(chat: Chat, text: string, sender?: Delivery) {
+  const author = sender?.name ?? "";
+  const messages = [...chat.messages, { author, text }];
+  const targets = mentionedMembers(chat.members, text).filter((m) => m.id !== sender?.threadId);
+  const budget = sender?.remaining ?? targets.length + 8;
+  const recipients = targets.slice(0, budget);
+  const turns = recipients.map((m, index) => ({
     environmentId: chat.environmentId,
     threadId: m.id,
     name: m.handle,
     messageId: newMessageId(),
-    depth,
+    remaining: Math.floor((budget - index - 1) / recipients.length),
   }));
   const next = { ...chat, messages, pending: [...chat.pending, ...turns] };
   save(next);
