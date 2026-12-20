@@ -20,7 +20,13 @@ import { cancelGroupTurn, readGroupTurn, sendGroupTurn } from "./groupChatTransp
 import { deleteGroupFiles } from "./groupChatFiles";
 import { toastManager } from "./ui/toast";
 
-type Member = { id: ThreadId; handle: string; received?: boolean; through?: number };
+export type Member = {
+  environmentId: ScopedThreadRef["environmentId"];
+  id: ThreadId;
+  handle: string;
+  received?: boolean;
+  through?: number;
+};
 type Delivery = ScopedThreadRef & {
   messageId: MessageId;
   name: string;
@@ -46,7 +52,11 @@ export type Chat = {
 const key = "t3.groupChats.v1";
 function load(): Chat[] {
   try {
-    return JSON.parse(localStorage.getItem(key) ?? "[]");
+    const chats: Chat[] = JSON.parse(localStorage.getItem(key) ?? "[]");
+    // Chats created before multi-environment routing stored one environment for all members.
+    for (const chat of chats)
+      for (const member of chat.members) member.environmentId ??= chat.environmentId;
+    return chats;
   } catch {
     return [];
   }
@@ -71,13 +81,15 @@ export function useIsChat(id: string) {
 
 export function clearGroupChatsEnvironment(environmentId: Chat["environmentId"]) {
   const chats = load();
-  const remaining = chats.filter((chat) => chat.environmentId !== environmentId);
+  const remaining = chats.filter(
+    (chat) => !chat.members.some((m) => m.environmentId === environmentId),
+  );
   if (remaining.length === chats.length) return;
   if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining));
   else localStorage.removeItem(key);
   deleteGroupFiles(
     chats
-      .filter((c) => c.environmentId === environmentId)
+      .filter((c) => c.members.some((m) => m.environmentId === environmentId))
       .flatMap((c) => c.messages.flatMap((m) => m.attachments?.map((a) => a.id) ?? [])),
   );
   useChats.setState(remaining, true);
@@ -99,12 +111,12 @@ export function registerChat(
   threads: readonly Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">[],
 ) {
   const handles = new Set<string>(["Human"]);
-  const members = threads.map(({ id, title }) => {
+  const members = threads.map(({ environmentId, id, title }) => {
     const name = title.trim().replace(/\s+/gu, " ") || id;
     let handle = name;
     for (let n = 2; handles.has(handle); n++) handle = name + " (" + n + ")";
     handles.add(handle);
-    return { id, handle };
+    return { environmentId, id, handle };
   });
   save({
     id: group.id,
@@ -129,14 +141,17 @@ function transcript(chat: Chat, from = 0) {
     .join("\n\n");
 }
 
+function isMember(m: Member, ref: ScopedThreadRef) {
+  return m.environmentId === ref.environmentId && m.id === ref.threadId;
+}
+
 export function groupHistory(ref: ScopedThreadRef) {
   return useChats
     .getState()
     .filter(
       (chat) =>
         chat.ended &&
-        chat.environmentId === ref.environmentId &&
-        chat.members.some((m) => m.id === ref.threadId && !m.received) &&
+        chat.members.some((m) => isMember(m, ref) && !m.received) &&
         chat.messages.length,
     );
 }
@@ -152,14 +167,14 @@ export function withGroupHistory(history: Chat[], text: string) {
   );
 }
 
-export function acknowledgeHistory(history: Chat[], id: ThreadId) {
+export function acknowledgeHistory(history: Chat[], ref: ScopedThreadRef) {
   for (const record of history) {
     const chat = load().find((item) => item.id === record.id);
     if (chat)
       save({
         ...chat,
         members: chat.members.map((member) =>
-          member.id === id ? { ...member, received: true } : member,
+          isMember(member, ref) ? { ...member, received: true } : member,
         ),
       });
   }
@@ -177,8 +192,9 @@ async function reportFailure() {
   toastManager.add({ type: "error", title: m(msg("Group chat request failed")) });
 }
 
-export function mentionedMembers(members: readonly Member[], text: string) {
-  const recipients = new Set<Member>();
+export function groupMentions(members: readonly Member[], text: string) {
+  const ranges: { member: Member; start: number; end: number }[] = [];
+  if (!text.includes("@")) return ranges;
   const sorted = [...members].sort((a, b) => b.handle.length - a.handle.length);
   let end = 0;
   for (const match of text.matchAll(/(?<!\S)@/gu)) {
@@ -188,16 +204,19 @@ export function mentionedMembers(members: readonly Member[], text: string) {
       (m) => tail.startsWith(m.handle) && /^(?:$|[\s.,!?:;])/u.test(tail.slice(m.handle.length)),
     );
     if (target) {
-      recipients.add(target);
       end = match.index + 1 + target.handle.length;
+      ranges.push({ member: target, start: match.index, end });
     }
   }
-  return [...recipients];
+  return ranges;
+}
+export function mentionedMembers(members: readonly Member[], text: string) {
+  return [...new Set(groupMentions(members, text).map((r) => r.member))];
 }
 
 type GroupFiles = {
   attachments?: readonly ChatAttachment[];
-  uploads?: readonly ChatAttachment[];
+  uploads?: ReadonlyMap<ScopedThreadRef["environmentId"], readonly ChatAttachment[]>;
 };
 
 function append(
@@ -207,11 +226,23 @@ function append(
     sender,
     model,
     attachments = [],
-    uploads = [],
+    uploads,
   }: GroupFiles & { sender?: Delivery; model?: string | undefined },
 ) {
-  const canOperate = readEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
-  if (!canOperate && !sender) return;
+  const targets = mentionedMembers(chat.members, text).filter(
+    (m) => !sender || !isMember(m, sender),
+  );
+  if (
+    !sender &&
+    (targets.length
+      ? targets.some((m) => !readEnvironmentScope(m.environmentId, AuthOrchestrationOperateScope))
+      : !chat.members.some((m) =>
+          readEnvironmentScope(m.environmentId, AuthOrchestrationOperateScope),
+        ))
+  ) {
+    void reportFailure();
+    return;
+  }
   const author = sender?.name ?? "";
   const messages = [
     ...chat.messages,
@@ -223,14 +254,12 @@ function append(
       createdAt: new Date().toISOString(),
     },
   ];
-  const targets = mentionedMembers(chat.members, text).filter(
-    (m) => canOperate && m.id !== sender?.threadId,
-  );
+
   // Split one allowance across all reply branches so a conversation cannot grow exponentially.
   const budget = sender?.remaining ?? targets.length + 8;
   const recipients = targets.slice(0, budget);
   const turns = recipients.map((m, index) => ({
-    environmentId: chat.environmentId,
+    environmentId: m.environmentId,
     threadId: m.id,
     name: m.handle,
     messageId: newMessageId(),
@@ -241,7 +270,10 @@ function append(
   save(next);
   return Promise.all(
     turns.map(async (turn) => {
-      if (readThreadShell(turn)?.group?.id !== chat.id) {
+      if (
+        !readEnvironmentScope(turn.environmentId, AuthOrchestrationOperateScope) ||
+        readThreadShell(turn)?.group?.id !== chat.id
+      ) {
         finish(chat.id, turn, "");
         return;
       }
@@ -250,10 +282,10 @@ function append(
         "Only your final reply is shared. Keep private messages private. To invite a reply, mention a participant by exact name: " +
           chat.members.map((m) => "@" + m.handle).join(", ") +
           ". Otherwise omit mentions. Do not send messages through tools.",
-        transcript(next, chat.members.find((m) => m.id === turn.threadId)?.through),
+        transcript(next, chat.members.find((m) => isMember(m, turn))?.through),
       ].join("\n\n");
       try {
-        await sendGroupTurn(turn, prompt, turn.messageId, uploads);
+        await sendGroupTurn(turn, prompt, turn.messageId, uploads?.get(turn.environmentId));
         if (useChats.getState().find((c) => c.id === chat.id)?.ended)
           await cancelGroupTurn(turn, turn.messageId);
       } catch {
@@ -275,7 +307,7 @@ function finish(id: string, turn: Delivery, text: string, model?: string) {
   if (!chat?.pending.some((p) => p.messageId === turn.messageId)) return;
   chat.pending = chat.pending.filter((p) => p.messageId !== turn.messageId);
   if (text) {
-    const member = chat.members.find((m) => m.id === turn.threadId);
+    const member = chat.members.find((m) => isMember(m, turn));
     if (member) member.through = Math.max(member.through ?? 0, turn.through);
     void append(chat, text, { sender: turn, model });
   } else {
@@ -336,9 +368,9 @@ export function useGroupChatRouting() {
 export function hasGroupTurn(ref: ScopedThreadRef) {
   return useChats
     .getState()
-    .some(
-      (chat) =>
-        chat.environmentId === ref.environmentId &&
-        chat.pending.some((p) => p.threadId === ref.threadId),
+    .some((chat) =>
+      chat.pending.some(
+        (p) => p.environmentId === ref.environmentId && p.threadId === ref.threadId,
+      ),
     );
 }

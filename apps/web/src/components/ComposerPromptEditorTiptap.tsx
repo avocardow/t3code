@@ -224,6 +224,7 @@ export interface ComposerPromptEditorProps {
   cursor: number;
   richTextEnabled?: boolean;
   literalText?: boolean;
+  literalExtension?: Extension;
   contextRecords: ComposerDraftContextRecords;
   buildContextClipboardFragment?:
     | ((contextIds: ReadonlyArray<string>) => string | null)
@@ -1715,7 +1716,11 @@ function ComposerPromptEditorTiptapInner(
 
   const editor = useEditor(
     {
-      extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
+      extensions: richText
+        ? RICH_TEXT_EXTENSIONS
+        : props.literalExtension
+          ? [...PLAIN_TEXT_EXTENSIONS, props.literalExtension]
+          : PLAIN_TEXT_EXTENSIONS,
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,

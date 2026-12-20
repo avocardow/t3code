@@ -151,7 +151,7 @@ it("consumes whole names and routes each mention only once", async () => {
   const { mentionedMembers } = await import("./groupChat");
   const members = ["Review @Backend", "Backend", "Review"].map((handle) => ({
     handle,
-    name: handle,
+    environmentId,
     id: ThreadId.make(handle),
   }));
   expect(mentionedMembers(members, "FYI a@Backend")).toEqual([]);
@@ -173,10 +173,14 @@ it("includes the full ended chat on each participant's next request, even for a 
     setItem: (k: string, v: string) => store.set(k, v),
   });
   try {
-    const other = { environmentId, threadId: ThreadId.make("other") };
+    const other = { environmentId: EnvironmentId.make("remote"), threadId };
     registerChat(
       { id: "room", name: "Design" },
-      [ref, other].map((r) => ({ environmentId, id: r.threadId, title: r.threadId })),
+      [ref, other].map((r) => ({
+        environmentId: r.environmentId,
+        id: r.threadId,
+        title: r.threadId,
+      })),
     );
     postMessage("room", "Start");
     postMessage("room", "Finish");
@@ -184,12 +188,71 @@ it("includes the full ended chat on each participant's next request, even for a 
     endChat("room");
     const history = groupHistory(ref);
     expect(withGroupHistory(history, "Continue")).toContain("Human: Start\n\nHuman: Finish");
-    acknowledgeHistory(history, threadId);
+    acknowledgeHistory(history, ref);
     expect(groupHistory(ref)).toEqual([]);
     expect(withGroupHistory(groupHistory(other), "Continue")).toContain(
       "Human: Start\n\nHuman: Finish",
     );
   } finally {
+    permission.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("routes identical thread IDs to their own servers with server-local uploads", async () => {
+  const { registerChat, postMessage, hasGroupTurn, useChats } = await import("./groupChat");
+  const { makeThreadFixture } = await import("../test-fixtures");
+  const group = { id: "multi", name: "Across machines" };
+  const remote = EnvironmentId.make("remote");
+  const threads = [environmentId, remote].map((host, i) => ({
+    ...makeThreadFixture({ environmentId: host, id: threadId, title: i ? "Windows" : "Mac" }),
+    group,
+  }));
+  const read = vi
+    .spyOn(await import("../state/entities"), "readThreadShell")
+    .mockImplementation(
+      (ref) =>
+        threads.find((t) => t.environmentId === ref.environmentId && t.id === ref.threadId) ?? null,
+    );
+  const permission = vi
+    .spyOn(await import("../state/session"), "readEnvironmentScope")
+    .mockReturnValue(true);
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k),
+    setItem: (k: string, v: string) => store.set(k, v),
+  });
+  const previous = useChats.getState();
+  try {
+    registerChat(group, threads);
+    await postMessage(group.id, "@Windows hello");
+    expect(hasGroupTurn(ref)).toBe(false);
+    expect(hasGroupTurn({ environmentId: remote, threadId })).toBe(true);
+    const uploads = new Map(
+      threads.map((t) => [
+        t.environmentId,
+        [
+          {
+            type: "file" as const,
+            id: "upload-" + t.environmentId,
+            name: "note.txt",
+            mimeType: "text/plain",
+            sizeBytes: 10,
+          },
+        ],
+      ]),
+    );
+    dispatch.mockClear();
+    await postMessage(group.id, "@Mac @Windows review", { uploads });
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    for (const [host, attachments] of uploads)
+      expect(dispatch).toHaveBeenCalledWith({
+        environmentId: host,
+        input: expect.objectContaining({ threadId, attachments }),
+      });
+  } finally {
+    useChats.setState(previous, true);
+    read.mockRestore();
     permission.mockRestore();
     vi.unstubAllGlobals();
   }

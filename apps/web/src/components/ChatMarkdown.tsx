@@ -2566,8 +2566,12 @@ function getFinishedMarkdownElements(
   return elements;
 }
 
+export const MarkdownMentions = React.createContext<
+  ((text: string) => Pick<ChatMarkdownProps, "text" | "renderContextReference"> | null) | null
+>(null);
+
 function ChatMarkdown({
-  text,
+  text: sourceText,
   className,
   inline = false,
   lineBreaks = false,
@@ -2577,6 +2581,8 @@ function ChatMarkdown({
   speechOffsets = false,
   ...props
 }: ChatMarkdownProps) {
+  const mentions = use(MarkdownMentions)?.(sourceText);
+  const text = mentions?.text ?? sourceText;
   const { isStreaming, streamingId } = props;
   // Merging the blocks at completion would clear the reader's selection and reset code wrapping.
   const [streamedId, setStreamedId] = useState(isStreaming ? streamingId : undefined);
@@ -2598,7 +2604,7 @@ function ChatMarkdown({
   const streamingBlocks = canSplitStreamingBlocks ? splitMarkdownStreamBlocks(text) : null;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
     useChatMarkdownState(
-      { text, inline, ...props },
+      { text, inline, ...props, ...mentions },
       canSplitStreamingBlocks ? streamingBlocks : undefined,
     );
   const Root = inline ? "span" : "div";

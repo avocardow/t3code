@@ -26,6 +26,7 @@ import { useEffect, useState } from "react";
 import { useComposerDraftStore, composerTargetKey } from "../composerDraftStore";
 import { getCustomModelOptionsByInstance } from "../modelSelection";
 import { providerInstanceEntriesFor } from "../providerInstances";
+import { useEnvironmentLabel } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
 import { useClientSettings, useEnvironmentSettings } from "../hooks/useSettings";
 import {
@@ -70,15 +71,45 @@ export function GroupChatDetails({
   members: readonly (EnvironmentThreadShell | undefined)[];
   cwd: string | null;
 }) {
-  const canOperate = useEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
+  const environments = new Set(chat.members.map((m) => m.environmentId));
+  return (
+    <>
+      {Array.from(environments, (environmentId) => (
+        <EnvironmentDetails
+          key={environmentId}
+          environmentId={environmentId}
+          mixed={environments.size > 1}
+          chat={chat}
+          members={members}
+          cwd={cwd}
+        />
+      ))}
+      <ChatSwitcher chat={chat} />
+    </>
+  );
+}
+
+function EnvironmentDetails({
+  environmentId,
+  mixed,
+  chat,
+  members,
+  cwd,
+}: Parameters<typeof GroupChatDetails>[0] & {
+  environmentId: Chat["environmentId"];
+  mixed: boolean;
+}) {
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const label = useEnvironmentLabel(mixed ? environmentId : null);
   const visible = useClientSettings(resolveThreadDetailsVisibility);
-  const providers = useAtomValue(providersIgnoringCheckedAtAtom(chat.environmentId));
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const sources = useAtomValue(
-    serverEnvironment.configValueAtom(chat.environmentId),
+    serverEnvironment.configValueAtom(environmentId),
     (config) => config?.usageLimitSources,
   );
   const instances = new Map<ProviderInstanceId, string | null>();
-  const rows = chat.members.map(({ id, handle }, index) => {
+  const rows = chat.members.map(({ id, handle, environmentId: host }, index) => {
+    if (host !== environmentId) return null;
     const member = members[index];
     const selection = member?.modelSelection;
     const instance = member?.runtime?.providerInstanceId ?? selection?.instanceId;
@@ -96,11 +127,11 @@ export function GroupChatDetails({
         instances.has(instance) && instances.get(instance) !== slug ? null : slug,
       );
     }
-    const ref = scopeThreadRef(chat.environmentId, id);
+    const ref = scopeThreadRef(environmentId, id);
     return (
       <ThreadDetailsSection
         key={id}
-        headingId={"group-member-" + id}
+        headingId={"group-member-" + environmentId + "-" + id}
         title={handle}
         showHeading={false}
       >
@@ -111,6 +142,7 @@ export function GroupChatDetails({
           <GroupMemberIdentity threadRef={ref} handle={handle} compact />
           <ArrowUpRightIcon className="size-3.5 text-muted-foreground opacity-0 group-hover/member:opacity-100 group-focus-visible/member:opacity-100" />
         </ThreadDetailsControl>
+        {label && <div className="truncate px-2.5 text-xs text-muted-foreground">{label}</div>}
         {member &&
         provider &&
         canOperate &&
@@ -137,14 +169,13 @@ export function GroupChatDetails({
         Array.from(instances, ([instance, model]) => (
           <ThreadDetailsUsage
             key={instance}
-            environmentId={chat.environmentId}
+            environmentId={environmentId}
             providerInstanceId={instance}
             model={model}
             sources={sources ?? []}
             cwd={cwd}
           />
         ))}
-      <ChatSwitcher chat={chat} />
     </>
   );
 }

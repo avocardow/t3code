@@ -1,8 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { randomUUID } from "../lib/utils";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   AuthOrchestrationOperateScope,
+  type ChatAttachment,
+  type EnvironmentId,
   MessageId,
   RunId,
   ThreadId,
@@ -24,9 +27,10 @@ import type { TimelineEntry } from "../session-logic";
 import { useDictationShortcut } from "../speech/useDictationShortcut";
 import { useEnvironmentSpeechInput } from "../speech/useEnvironmentSpeechInput";
 import { TextFieldDictationCover, TextFieldSpeechControls } from "../speech/useTextFieldSpeech";
+import { useEnvironmentIdentities } from "../state/environments";
 import { useProject, useQuietThreadShells } from "../state/entities";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { useEnvironmentScope } from "../state/session";
+import { useEnvironmentsWithScope } from "../state/session";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
   ComposerPromptEditorTiptap,
@@ -51,6 +55,8 @@ import { ThreadMessageTimeline } from "./chat/ReadOnlyThreadTimeline";
 import { ThreadDetailsCard } from "./chat/ThreadDetailsCard";
 import { createChatCanvasStore } from "./chat/canvasStore";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "./composerContextPresentation";
+import { MarkdownMentions } from "./ChatMarkdown";
+import { groupMentionExtension, groupMentionMarkdown } from "./groupMentions";
 import { mentionedMembers, type Chat, postMessage } from "./groupChat";
 import {
   prepareGroupFile,
@@ -79,12 +85,16 @@ export function GroupChatView({ chat }: { chat: Chat }) {
   );
   const shells = useQuietThreadShells();
   const members = chat.members.map((member) =>
-    shells.find((t) => t.environmentId === chat.environmentId && t.id === member.id),
+    shells.find((t) => t.environmentId === member.environmentId && t.id === member.id),
   );
-  const canOperate = useEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
+  const allowed = useEnvironmentsWithScope(chat.members, AuthOrchestrationOperateScope);
   const group = members.find((t) => t?.group?.id === chat.id)?.group;
   const first = members[0];
-  const sharedProject = first && members.every((t) => t?.projectId === first.projectId);
+  const sharedProject =
+    first &&
+    members.every(
+      (t) => t?.environmentId === first.environmentId && t.projectId === first.projectId,
+    );
   const project = useProject(
     sharedProject ? { environmentId: chat.environmentId, projectId: first.projectId } : null,
   );
@@ -103,7 +113,7 @@ export function GroupChatView({ chat }: { chat: Chat }) {
           activeThreadTitle={chat.name}
           isServerThread={false}
           onEditGroup={
-            canOperate && group && !chat.ended
+            chat.members.every((m) => allowed.has(m.environmentId)) && group && !chat.ended
               ? () =>
                   openThreadGroupDialog({
                     kind: "rename",
@@ -159,7 +169,8 @@ export function GroupChatView({ chat }: { chat: Chat }) {
   );
 }
 function Conversation({ chat }: { chat: Chat }) {
-  const canOperate = useEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
+  const allowed = useEnvironmentsWithScope(chat.members, AuthOrchestrationOperateScope);
+  const [renderMentions] = useState(() => groupMentionMarkdown(chat.members));
   const urls = useGroupFileUrls(
     chat.messages.flatMap((m) => m.attachments?.map((a) => a.id) ?? []),
   );
@@ -183,7 +194,7 @@ function Conversation({ chat }: { chat: Chat }) {
               name: author,
               model,
               accent: memberAccent(indexOfMember),
-              threadRef: member ? scopeThreadRef(chat.environmentId, member.id) : null,
+              threadRef: member ? scopeThreadRef(member.environmentId, member.id) : null,
             },
           }),
           text,
@@ -197,38 +208,40 @@ function Conversation({ chat }: { chat: Chat }) {
     },
   );
   return (
-    <ThreadMessageTimeline
-      threadKey={chat.id}
-      entries={entries}
-      onImageExpand={(preview) => openExpandedImagePreview(chat.id, preview, true)}
-      onFileOpen={(file) => {
-        const url = urls.get(file.id);
-        if (!url) return;
-        const a = document.createElement("a");
-        a.download = file.name;
-        a.href = url;
-        a.click();
-      }}
-      footer={
-        chat.pending.length ? (
-          <p className="text-xs text-muted-foreground">
-            <T>
-              Waiting for <Var>{chat.pending.map((p) => p.name).join(", ")}</Var>…
-            </T>
-          </p>
-        ) : null
-      }
-    >
-      {({ scrollToEnd }) =>
-        chat.ended ? (
-          <p className="p-4 text-center text-sm text-muted-foreground">
-            <T>This group chat has ended.</T>
-          </p>
-        ) : (
-          canOperate && <Composer chat={chat} scrollToEnd={scrollToEnd} />
-        )
-      }
-    </ThreadMessageTimeline>
+    <MarkdownMentions value={renderMentions}>
+      <ThreadMessageTimeline
+        threadKey={chat.id}
+        entries={entries}
+        onImageExpand={(preview) => openExpandedImagePreview(chat.id, preview, true)}
+        onFileOpen={(file) => {
+          const url = urls.get(file.id);
+          if (!url) return;
+          const a = document.createElement("a");
+          a.download = file.name;
+          a.href = url;
+          a.click();
+        }}
+        footer={
+          chat.pending.length ? (
+            <p className="text-xs text-muted-foreground">
+              <T>
+                Waiting for <Var>{chat.pending.map((p) => p.name).join(", ")}</Var>…
+              </T>
+            </p>
+          ) : null
+        }
+      >
+        {({ scrollToEnd }) =>
+          chat.ended ? (
+            <p className="p-4 text-center text-sm text-muted-foreground">
+              <T>This group chat has ended.</T>
+            </p>
+          ) : (
+            allowed.size > 0 && <Composer chat={chat} scrollToEnd={scrollToEnd} />
+          )
+        }
+      </ThreadMessageTimeline>
+    </MarkdownMentions>
   );
 }
 
@@ -238,6 +251,8 @@ function Composer({ chat, scrollToEnd }: { chat: Chat; scrollToEnd: () => void }
   const form = useRef<HTMLFormElement>(null);
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
   const listId = useId();
+  const environmentIdentities = useEnvironmentIdentities();
+  const [mentionExtension] = useState(() => groupMentionExtension(chat.members));
   const [dismissed, setDismissed] = useState(false);
   const [text, setText] = useState("");
   const input = useRef<ComposerPromptEditorHandle>(null);
@@ -338,23 +353,31 @@ function Composer({ chat, scrollToEnd }: { chat: Chat; scrollToEnd: () => void }
   async function submit(value: string) {
     if (!value.trim() && !files.length) return;
     const ids = files.map((f) => f.id);
-    const upload = files.length > 0 && mentionedMembers(chat.members, value).length > 0;
+    const environments = new Set(
+      files.length ? mentionedMembers(chat.members, value).map((m) => m.environmentId) : [],
+    );
+    // Upload queue keys are client-wide, but each server issues its own attachment IDs.
+    const batches = Array.from(environments, (environmentId) => ({
+      environmentId,
+      images: files.map((file) => ({ ...file, id: randomUUID() })),
+    }));
+    const uploadIds = batches.flatMap((batch) => batch.images.map((image) => image.id));
     setBusy(true);
     try {
-      if (upload) {
-        for (const image of files)
-          startAttachmentUpload({ environmentId: chat.environmentId, image });
-        await awaitAttachmentUploads(ids);
-      }
-      const uploads = upload
-        ? getUploadedAttachments({ environmentId: chat.environmentId, images: files })
-        : [];
-      if (!uploads) {
-        toastManager.add({
-          type: "error",
-          title: gt`Retry or remove failed uploads before sending.`,
-        });
-        return;
+      for (const { environmentId, images } of batches)
+        for (const image of images) startAttachmentUpload({ environmentId, image });
+      if (uploadIds.length) await awaitAttachmentUploads(uploadIds);
+      const uploads = new Map<EnvironmentId, ChatAttachment[]>();
+      for (const batch of batches) {
+        const ready = getUploadedAttachments(batch);
+        if (!ready) {
+          toastManager.add({
+            type: "error",
+            title: gt`Retry or remove failed uploads before sending.`,
+          });
+          return;
+        }
+        uploads.set(batch.environmentId, ready);
       }
       if (files.length) await storeGroupFiles(files);
       const sent = postMessage(chat.id, value.trim(), {
@@ -373,7 +396,7 @@ function Composer({ chat, scrollToEnd }: { chat: Chat; scrollToEnd: () => void }
     } catch {
       toastManager.add({ type: "error", title: gt`Group chat request failed` });
     } finally {
-      if (upload) for (const id of ids) releaseAttachmentUpload(id);
+      for (const id of uploadIds) releaseAttachmentUpload(id);
       setBusy(false);
       input.current?.focus();
     }
@@ -400,20 +423,23 @@ function Composer({ chat, scrollToEnd }: { chat: Chat; scrollToEnd: () => void }
                     composerFormRef={form}
                     items={matches.map((member) => ({
                       type: "thread",
-                      id: member.id,
-                      thread: { environmentId: chat.environmentId, threadId: member.id },
+                      id: member.handle,
+                      thread: { environmentId: member.environmentId, threadId: member.id },
                       label: member.handle,
-                      description: "",
+                      description:
+                        environmentIdentities.find(
+                          (env) => env.environmentId === member.environmentId,
+                        )?.label ?? "",
                     }))}
                     resolvedTheme={resolvedTheme}
                     isLoading={false}
                     triggerKind={null}
-                    activeItemId={selected.id}
+                    activeItemId={selected.handle}
                     onHighlightedItemChange={(id) =>
                       setIndex(
                         Math.max(
                           0,
-                          matches.findIndex((m) => m.id === id),
+                          matches.findIndex((m) => m.handle === id),
                         ),
                       )
                     }
@@ -448,10 +474,11 @@ function Composer({ chat, scrollToEnd }: { chat: Chat; scrollToEnd: () => void }
                   contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
                   skills={[]}
                   disabled={busy || speech.freezesEditor}
+                  literalExtension={mentionExtension}
                   literalText
                   suggestionListId={listId}
                   activeSuggestionId={
-                    selected ? composerSuggestionOptionId(listId, selected.id) : undefined
+                    selected ? composerSuggestionOptionId(listId, selected.handle) : undefined
                   }
                   ariaLabel={gt`Message ${{ title: chat.name }}`}
                   placeholder={gt`Message the group or @mention a thread`}

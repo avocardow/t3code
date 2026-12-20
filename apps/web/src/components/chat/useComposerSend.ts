@@ -1788,7 +1788,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
-        acknowledgeHistory(history, threadIdForSend);
+        acknowledgeHistory(history, { environmentId, threadId: threadIdForSend });
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

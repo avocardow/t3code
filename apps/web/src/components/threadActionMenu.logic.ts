@@ -217,11 +217,7 @@ export function buildGroupMenuItems(
 ): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
   const { grouped, groups, selection } = state;
   const lock = state.disabled ? { disabled: true } : {};
-  if (
-    selection &&
-    selection.length >= 2 &&
-    selection.every((thread) => thread.environmentId === selection[0]!.environmentId)
-  ) {
+  if (selection && selection.length >= 2) {
     return [
       {
         id: "groups",
