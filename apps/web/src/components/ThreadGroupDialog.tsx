@@ -1,3 +1,4 @@
+import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useEnvironmentsWithScope } from "../state/session";
@@ -100,18 +101,12 @@ export function useSetThreadGroups() {
   const m = useMessages();
   const setGroup = useOrchestrationCommand(threadEnvironment.setGroup, { reportFailure: false });
   return async (changes: readonly GroupChange[]): Promise<readonly GroupChange[]> => {
-    const removed = new Map<string, Thread[]>();
-    const added = new Map<string, Thread[]>();
-    for (const { thread, group } of changes) {
-      if (thread.group && thread.group.id !== group?.id && activeChat(thread.group.id)) {
-        const id = thread.group.id;
-        removed.set(id, [...(removed.get(id) ?? []), thread]);
-      }
-      if (group && group.id !== thread.group?.id && activeChat(group.id))
-        added.set(group.id, [...(added.get(group.id) ?? []), thread]);
-    }
+    const moves = changes.filter(({ thread, group }) => thread.group?.id !== group?.id);
+    const removed = threadGroups(moves.map(({ thread }) => ({ thread, group: thread.group })));
+    const added = threadGroups(moves);
     for (const [id, threads] of removed) {
-      const chat = activeChat(id)!;
+      const chat = activeChat(id);
+      if (!chat) continue;
       if (chat.members.length - threads.length < 2 || chat.pending.length) {
         toastManager.add({
           type: "error",
@@ -120,6 +115,7 @@ export function useSetThreadGroups() {
         return changes;
       }
     }
+    const updates = [...removed, ...added].filter(([id]) => activeChat(id));
     const results = await Promise.all(
       changes.map(({ thread, group }) =>
         setGroup({
@@ -128,14 +124,15 @@ export function useSetThreadGroups() {
         }),
       ),
     );
-    const succeeded = new Set(
-      changes.filter((_, index) => results[index]?._tag === "Success").map((c) => c.thread),
-    );
-    for (const set of [removed, added])
-      for (const [id, threads] of set) {
-        const moved = threads.filter((t) => succeeded.has(t));
-        if (moved.length) await changeParticipants(id, moved, set === removed);
+    if (updates.length) {
+      const succeeded = new Set(
+        changes.filter((_, index) => results[index]?._tag === "Success").map((c) => c.thread),
+      );
+      for (const [id, entries] of updates) {
+        const moved = entries.map((c) => c.thread).filter((t) => succeeded.has(t));
+        if (moved.length) await changeParticipants(id, moved, removed.get(id) === entries);
       }
+    }
     const failed = results.find((result) => result._tag === "Failure");
     if (failed) {
       toastManager.add({
@@ -359,6 +356,7 @@ function ParticipantPicker({ group, close }: { group: ThreadGroup; close: () => 
   const threads = useAtomValue(visibleThreadsAtom);
   const allowed = useEnvironmentsWithScope(threads, AuthOrchestrationOperateScope);
   if (!chat) return null;
+  const search = query.trim().toLowerCase();
   const rows = threads
     .filter(
       (t) =>
@@ -367,7 +365,7 @@ function ParticipantPicker({ group, close }: { group: ThreadGroup; close: () => 
           (!t.group &&
             allowed.has(t.environmentId) &&
             readEnvironmentThreadGroupsEnabled(t.environmentId))) &&
-        t.title.toLowerCase().includes(query.trim().toLowerCase()),
+        t.title.toLowerCase().includes(search),
     )
     .toSorted((a, b) => Number(b.group?.id === group.id) - Number(a.group?.id === group.id));
   return (

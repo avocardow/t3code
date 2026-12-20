@@ -1,4 +1,4 @@
-import { activeChat } from "./groupChat";
+import { activeChat, isMember } from "./groupChat";
 import { matchesGroupRun } from "./groupChatTransport";
 import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -389,28 +389,16 @@ export function startThreadNotifications(
         const state = entry.previous.get(threadId);
         if (!state) return;
         void getMessages().then(async (m) => {
-          const group = state.raw.group && activeChat(state.raw.group.id);
-          if (kind === "completion" && group?.muted && state.raw.latestRunId) {
-            if (
-              group.members.some(
-                (m) =>
-                  m.environmentId === environmentId &&
-                  m.id === threadId &&
-                  m.lastRunId === state.raw.latestRunId,
-              )
-            )
-              return;
+          const group = kind === "completion" && state.raw.group && activeChat(state.raw.group.id);
+          const run = state.raw.latestRunId;
+          if (group && group.muted && run) {
+            const ref = { environmentId, threadId };
+            if (group.members.some((m) => m.lastRunId === run && isMember(m, ref))) return;
             const ids = new Set<string>();
-            for (const p of group.pending)
-              if (p.environmentId === environmentId && p.threadId === threadId)
-                ids.add(p.messageId);
-            if (
-              ids.size &&
-              (await matchesGroupRun({ environmentId, threadId }, state.raw.latestRunId, ids).catch(
-                () => false,
-              ))
-            )
-              return;
+            for (const turn of group.pending)
+              if (turn.environmentId === environmentId && turn.threadId === threadId)
+                ids.add(turn.messageId);
+            if (ids.size && (await matchesGroupRun(ref, run, ids).catch(() => false))) return;
           }
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);

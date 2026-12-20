@@ -1,11 +1,14 @@
 import { mentionParticipant } from "./groupChatReply";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { Effect } from "effect";
+import { Atom } from "effect/reactivity";
+import { environmentThreadShells } from "../state/threads";
+import { useEnvironmentQueryData } from "../state/query";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
-  AuthOrchestrationOperateScope,
+  type EnvironmentId,
   type ServerProvider,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -17,13 +20,12 @@ import {
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArrowUpRightIcon, ChevronDownIcon, MessagesSquareIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { useComposerDraftStore, composerTargetKey } from "../composerDraftStore";
 import { getCustomModelOptionsByInstance } from "../modelSelection";
 import { providerInstanceEntriesFor } from "../providerInstances";
 import { useEnvironmentLabel } from "../state/environments";
-import { useEnvironmentScope } from "../state/session";
 import { useClientSettings, useEnvironmentSettings } from "../hooks/useSettings";
 import {
   useProject,
@@ -42,7 +44,7 @@ import { ThreadDetailsSection } from "./chat/ThreadDetailsSection";
 import { ThreadDetailsContext, ThreadDetailsUsage } from "./chat/ThreadDetailsUsage";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
-import { type Chat, type Member, groupChatRoute, useChats } from "./groupChat";
+import { isMember, memberRef, type Chat, type Member, groupChatRoute, useChats } from "./groupChat";
 import { readGroupContext, groupContext } from "./groupChatTransport";
 import { Select, SelectTrigger, SelectPopup, SelectItem } from "./ui/select";
 
@@ -61,6 +63,7 @@ export function memberAccent(index: number) {
 
 export function GroupChatDetails(props: {
   chat: Chat;
+  allowed: ReadonlySet<EnvironmentId>;
   members: readonly (EnvironmentThreadShell | undefined)[];
   cwd: string | null;
 }) {
@@ -88,22 +91,16 @@ export function GroupChatDetails(props: {
   );
 }
 
-function EnvironmentDetails({
-  visible,
-  tokensByAuthor,
-  environmentId,
-  mixed,
-  chat,
-  members,
-  cwd,
-}: Parameters<typeof GroupChatDetails>[0] & {
-  environmentId: Chat["environmentId"];
-  mixed: boolean;
-  visible: ReturnType<typeof resolveThreadDetailsVisibility>;
-  tokensByAuthor: ReadonlyMap<string, number>;
-}) {
+function EnvironmentDetails(
+  props: Parameters<typeof GroupChatDetails>[0] & {
+    environmentId: Chat["environmentId"];
+    mixed: boolean;
+    visible: ReturnType<typeof resolveThreadDetailsVisibility>;
+    tokensByAuthor: ReadonlyMap<string, number>;
+  },
+) {
   const gt = useGT();
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { visible, tokensByAuthor, environmentId, mixed, chat, members, cwd } = props;
   const label = useEnvironmentLabel(mixed ? environmentId : null);
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const sources = useAtomValue(
@@ -111,8 +108,9 @@ function EnvironmentDetails({
     (config) => config?.usageLimitSources,
   );
   const instances = new Map<ProviderInstanceId, string | null>();
-  const rows = chat.members.map(({ id, handle, environmentId: host }, index) => {
-    if (host !== environmentId) return null;
+  const rows = chat.members.map((participant, index) => {
+    if (participant.environmentId !== environmentId) return null;
+    const { id, handle, accent } = participant;
     const member = members[index];
     const tokens = tokensByAuthor.get(handle) ?? 0;
     const selection = member?.modelSelection;
@@ -131,8 +129,8 @@ function EnvironmentDetails({
         instances.has(instance) && instances.get(instance) !== slug ? null : slug,
       );
     }
-    const ref = scopeThreadRef(environmentId, id);
-    const turn = chat.pending.find((p) => p.threadId === id && p.environmentId === environmentId);
+    const ref = memberRef(participant);
+    const turn = chat.pending.find((p) => isMember(participant, p));
     return (
       <ThreadDetailsSection
         key={environmentId + ":" + id}
@@ -142,7 +140,7 @@ function EnvironmentDetails({
       >
         <div
           className={
-            memberAccent(chat.members[index]?.accent ?? index) +
+            memberAccent(accent ?? index) +
             " flex flex-wrap items-center rounded-lg bg-(--speaker)/7 dark:bg-(--speaker)/10"
           }
         >
@@ -175,20 +173,13 @@ function EnvironmentDetails({
           {(turn || label) && (
             <div className="flex w-full items-center gap-1 px-2.5 text-xs text-muted-foreground">
               {label && <span className="truncate">{label}</span>}
-              {turn && (
-                <GroupTurnActivity
-                  chatId={chat.id}
-                  thread={ref}
-                  messageId={turn.messageId}
-                  name={handle}
-                />
-              )}
+              {turn && <GroupTurnActivity chatId={chat.id} turn={turn} />}
             </div>
           )}
         </div>
         {member &&
         provider &&
-        canOperate &&
+        props.allowed.has(environmentId) &&
         !chat.ended &&
         member.group?.id === chat.id &&
         instance === selection?.instanceId ? (
@@ -262,7 +253,7 @@ function MemberModelPicker({
       disabled={saving}
       onInstanceModelChange={async (nextInstance, slug) => {
         if (saving || nextInstance !== instanceId || slug === model) return;
-        const target = scopeThreadRef(environmentId, member.id);
+        const target = memberRef(member);
         const store = useComposerDraftStore.getState();
         const options = store.stickyOptionsByModelByProvider[instanceId]?.[slug];
         const pick = normalizeSelectionOptions(
@@ -284,7 +275,7 @@ function MemberModelPicker({
 }
 
 function MemberContext({ member }: { member: EnvironmentThreadShell }) {
-  const ref = scopeThreadRef(member.environmentId, member.id);
+  const ref = memberRef(member);
   const projection = useQuietThreadProjection(ref)?.projection;
   const items = useQuietThreadVisibleTurnItems(ref);
   const latest = member.latestRun;
@@ -297,40 +288,26 @@ function MemberContext({ member }: { member: EnvironmentThreadShell }) {
     projection.thread.activeProviderThreadId === member.activeProviderThreadId
       ? groupContext(projection, items)
       : null;
-  if (usage) return <ThreadDetailsContext usage={usage} />;
-  if (!member.activeProviderThreadId) return null;
-  return (
-    <StoredContext
-      key={[member.activeProviderThreadId, latest?.runId, latest?.completedAt].join(":")}
-      member={member}
-    />
+  const stored = useStoredContext(member, !usage && !!member.activeProviderThreadId);
+  const context = usage ?? stored;
+  return context ? <ThreadDetailsContext usage={context} /> : null;
+}
+
+// Share the metadata read between recipient chips and details without loading private timelines.
+const storedContext = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  const version = Atom.map(environmentThreadShells.quietThreadShellAtom(ref), (shell) =>
+    [shell?.activeProviderThreadId, shell?.latestRun?.runId, shell?.latestRun?.completedAt].join(
+      ":",
+    ),
   );
-}
-
-function useStoredContext(
-  { id, environmentId }: Pick<Member, "id" | "environmentId">,
-  enabled = true,
-) {
-  const [usage, setUsage] = useState<ContextWindowSnapshot | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read context metadata for a participant without opening its private timeline.
-  useEffect(() => {
-    if (!enabled) return;
-    let current = true;
-    void readGroupContext(scopeThreadRef(environmentId, id))
-      .then((snapshot) => {
-        if (current) setUsage(snapshot);
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [enabled, environmentId, id]);
-  return usage;
-}
-
-function StoredContext({ member }: { member: EnvironmentThreadShell }) {
-  const usage = useStoredContext(member);
-  return usage ? <ThreadDetailsContext usage={usage} /> : null;
+  return Atom.make((get) => {
+    get(version);
+    return Effect.promise(() => readGroupContext(ref).catch(() => null));
+  });
+});
+function useStoredContext(member: Pick<Member, "environmentId" | "id">, enabled: boolean) {
+  return useEnvironmentQueryData(enabled ? storedContext(threadKey(memberRef(member))) : null);
 }
 
 function ChatSwitcher({ chat }: { chat: Chat }) {
@@ -389,8 +366,6 @@ export function RecipientChip({
   member: Member;
   length: number;
 }) {
-  const ref = scopeThreadRef(member.environmentId, member.id);
-
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const usage = useStoredContext(member, visible.context);
   const gt = useGT();
@@ -407,7 +382,7 @@ export function RecipientChip({
         " inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-(--speaker)/10 px-1.5 py-0.5 text-foreground"
       }
     >
-      <GroupMemberIcon threadRef={ref} />
+      <GroupMemberIcon threadRef={memberRef(member)} />
       <span className="truncate">{member.handle}</span>
       {warning && <span className="text-warning-foreground">{gt`Low context`}</span>}
     </span>

@@ -3,7 +3,6 @@ import { renderAssistantCitationsAsText } from "@t3tools/shared/assistantCitatio
 import { Button } from "./ui/button";
 import { useAtomValue } from "@effect/atom-react";
 import { randomUUID } from "../lib/utils";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   AuthOrchestrationOperateScope,
@@ -55,6 +54,8 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { MarkdownMentions } from "./ChatMarkdown";
 import { groupMentionMarkdown } from "./groupMentions";
 import {
+  memberRef,
+  isMember,
   retryDelivery,
   expandEveryone,
   orderedMessages,
@@ -171,6 +172,7 @@ export function GroupChatView({ chat }: { chat: Chat }) {
             <GroupChatDetails
               chat={chat}
               members={members}
+              allowed={allowed}
               cwd={checkout?.worktreePath ?? project?.workspaceRoot ?? null}
             />
           )}
@@ -210,11 +212,10 @@ function Conversation(props: ConversationProps) {
   const [entryCache] = useState(
     () => new Map<MessageId, Extract<TimelineEntry, { kind: "message" }>>(),
   );
-  const byHandle = new Map(authors.map((member, index) => [member.handle, { member, index }]));
+  const byHandle = new Map(authors.map((m, index) => [m.handle, { member: m, index }]));
   const entries = orderedMessages(chat, true).map(
     ({ id, author, text, model, attachments, createdAt = "", live }): TimelineEntry => {
       const speaker = byHandle.get(author);
-      const member = speaker?.member;
       const replyChatId =
         !chat.ended && speaker && speaker.index < chat.members.length ? chat.id : undefined;
       const cached = entryCache.get(id);
@@ -235,8 +236,8 @@ function Conversation(props: ConversationProps) {
               ...(live && { chatId: chat.id }),
               ...(replyChatId && { replyChatId }),
               model,
-              accent: memberAccent(member?.accent ?? speaker?.index ?? -1),
-              threadRef: member ? scopeThreadRef(member.environmentId, member.id) : null,
+              accent: memberAccent(speaker?.member.accent ?? speaker?.index ?? -1),
+              threadRef: speaker ? memberRef(speaker.member) : null,
             },
           }),
           text,
@@ -327,9 +328,7 @@ function Composer({
       if (ref.kind === "file" || ref.kind === "image") return "";
       const record = threadContexts.find((r) => r.contextId === ref.contextId);
       if (!record) return ref.label;
-      const member = chat.members.find(
-        (m) => m.id === record.threadId && m.environmentId === record.environmentId,
-      );
+      const member = chat.members.find((m) => isMember(m, record));
       return member ? "@" + member.handle : formatThreadLink(record, record.title);
     });
   }
@@ -338,13 +337,14 @@ function Composer({
   const recipients = mentionedMembers(chat.members, preview);
   const member = recipients[0] ?? chat.members[0]!;
   const { environmentId } = member;
-  const thread = useQuietThreadShell(scopeThreadRef(environmentId, member.id));
+  const thread = useQuietThreadShell(memberRef(member));
   const project = useProject(thread ? { environmentId, projectId: thread.projectId } : null);
   const cwd = thread?.worktreePath ?? project?.workspaceRoot ?? null;
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const settings = useEnvironmentSettings(environmentId);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const focus = () => composer.current?.focusAtEnd();
+  const running = chat.pending.length > 0;
   async function submit() {
     const context = composer.current?.getSendContext();
     if (!context || busy) return;
@@ -462,7 +462,7 @@ function Composer({
               participants: chat.members.map((m) => ({
                 type: "thread",
                 id: "group:" + m.handle,
-                thread: scopeThreadRef(m.environmentId, m.id),
+                thread: memberRef(m),
                 label: m.handle,
                 description:
                   identities.find((e) => e.environmentId === m.environmentId)?.label ?? "",
@@ -492,8 +492,8 @@ function Composer({
             })}
             forceExpandedOnMobile={false}
             projectSelectionRequired={false}
-            phase={chat.pending.length ? "running" : "ready"}
-            canInterrupt={!!chat.pending.length}
+            phase={running ? "running" : "ready"}
+            canInterrupt={running}
             isSendBusy={busy}
             canResume={false}
             sendDisabledReason={null}
@@ -529,7 +529,7 @@ function Composer({
               previewOpen: false,
               composerFocus: true,
               editableFocus: true,
-              turnRunning: chat.pending.length > 0,
+              turnRunning: running,
               modelPickerOpen: false,
               isWeb: !isElectron,
               isDesktop: isElectron,

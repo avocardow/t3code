@@ -1,5 +1,5 @@
 import { mentionParticipant } from "../groupChatReply";
-import { GroupTurnActivity } from "../GroupTurnActivity";
+import { GroupTurnActivity, type LiveReply } from "../GroupTurnActivity";
 import { GroupMemberIdentity } from "../GroupMemberIdentity";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
@@ -16,7 +16,7 @@ import {
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { type ReactNode, use, useState } from "react";
+import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
@@ -45,38 +45,25 @@ export function AssistantTimelineRow({ row }: { row: AssistantRow }) {
     return (
       <GroupTurnActivity
         chatId={author.chatId}
-        thread={author.threadRef}
-        messageId={row.message.id}
-        name={author.name}
+        turn={{ ...author.threadRef, messageId: row.message.id, name: author.name }}
       >
-        {(activity, itemId, model) => (
-          <AssistantRowBody row={row} activity={activity} itemId={itemId} model={model} />
-        )}
+        {(live) => <AssistantRowBody row={row} live={live} />}
       </GroupTurnActivity>
     );
   return <AssistantRowBody row={row} />;
 }
 
-function AssistantRowBody({
-  row,
-  activity,
-  itemId,
-  model,
-}: {
-  row: AssistantRow;
-  activity?: ReactNode;
-  itemId?: string | undefined;
-  model?: string | undefined;
-}) {
+function AssistantRowBody({ row, live }: { row: AssistantRow; live?: LiveReply }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
     row.message.streaming ? (row.message.groupAuthor?.threadRef ?? ctx.threadRef) : null,
-    itemId ?? row.projectedItem?.item.id,
+    live?.itemId ?? row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
   const author = row.message.groupAuthor;
+  const model = live?.model ?? author?.model;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const emptyResponse = !row.message.streaming && text.trim().length === 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
@@ -102,13 +89,13 @@ function AssistantRowBody({
             dir="auto"
           >
             <GroupMemberIdentity threadRef={author.threadRef} handle={author.name} />
-            {(model ?? author.model) && (
+            {model && (
               <span className="min-w-0 truncate font-normal text-muted-foreground">
                 {"· "}
-                {model ?? author.model}
+                {model}
               </span>
             )}
-            {activity}
+            {live?.activity}
           </h3>
         ) : (
           <MessageAuthorHeading>T3 Code</MessageAuthorHeading>

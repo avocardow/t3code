@@ -1229,16 +1229,14 @@ export function useComposerSend(input: ComposerSendInput) {
       freshArm || multipleModelSelections !== null || messageTextForSend.trimStart().startsWith("/")
         ? []
         : await groupHistory({ environmentId, threadId: threadIdForSend });
-    const outgoingMessageText = withGroupHistory(
-      history,
-      formatOutgoingPrompt({
-        provider: ctxSelectedProvider,
-        model: ctxSelectedModel,
-        models: ctxSelectedProviderModels,
-        effort: ctxSelectedPromptEffort,
-        text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-      }),
-    );
+    const promptForProvider = formatOutgoingPrompt({
+      provider: ctxSelectedProvider,
+      model: ctxSelectedModel,
+      models: ctxSelectedProviderModels,
+      effort: ctxSelectedPromptEffort,
+      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+    });
+    const outgoingMessageText = withGroupHistory(history, promptForProvider);
     if (
       isCurrentRouteThread() &&
       composerRef.current?.validateProviderInput(outgoingMessageText) === false

@@ -13,37 +13,35 @@ import { threadRelationshipStatusLabel } from "./chat/ThreadRelationshipIcon";
 import { selectGroupTurn } from "./groupChatTransport";
 import { Button } from "./ui/button";
 
+export type LiveReply = {
+  activity: ReactNode;
+  itemId: string | undefined;
+  model: string | undefined;
+};
 export function GroupTurnActivity({
   chatId,
-  thread,
-  messageId,
-  name,
+  turn,
   children,
 }: {
   chatId: string;
-  thread: ScopedThreadRef;
-  messageId: MessageId;
-  name: string;
-  children?: (
-    activity: ReactNode,
-    itemId: string | undefined,
-    model: string | undefined,
-  ) => ReactNode;
+  turn: ScopedThreadRef & { messageId: MessageId; name: string };
+  children?: (reply: LiveReply) => ReactNode;
 }) {
+  const { messageId, name } = turn;
   const gt = useGT();
   const m = useMessages();
-  const connected = useConnectedEnvironmentIds().includes(thread.environmentId);
-  const allowed = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
-  const shell = useQuietThreadShell(thread);
+  const connected = useConnectedEnvironmentIds().includes(turn.environmentId);
+  const allowed = useEnvironmentScope(turn.environmentId, AuthOrchestrationOperateScope);
+  const shell = useQuietThreadShell(turn);
   const stream = useEnvironmentSettings(
-    thread.environmentId,
+    turn.environmentId,
     (settings) =>
       resolveProjectSettings(settings, shell?.projectId ?? null).settings.responseStreamingMode ===
       "paragraph",
   );
-  const projection = useQuietThreadProjection(thread)?.projection;
+  const projection = useQuietThreadProjection(turn)?.projection;
   const { run, answer, thinking, steered } =
-    selectGroupTurn(projection, thread.threadId, messageId) ?? {};
+    selectGroupTurn(projection, turn.threadId, messageId) ?? {};
   const active = run && run.status !== "queued" && shell?.runtime?.activeRunId === run.id;
   const approval = active && shell.hasPendingApprovals;
   const input = active && shell.hasPendingUserInput;
@@ -80,6 +78,10 @@ export function GroupTurnActivity({
     </span>
   );
   return children
-    ? children(activity, stream ? answer?.id : undefined, run?.modelSelection?.model)
+    ? children({
+        activity,
+        itemId: stream ? answer?.id : undefined,
+        model: run?.modelSelection?.model,
+      })
     : activity;
 }
