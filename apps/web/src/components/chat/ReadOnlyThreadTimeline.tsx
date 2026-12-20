@@ -101,12 +101,13 @@ export function ThreadMessageTimeline(
     workStartedAt?: string | null;
     footer?: ReactNode;
     children: (controls: { scrollToEnd: () => void }) => ReactNode;
-  } & Partial<
-    Pick<
-      Parameters<typeof ReadOnlyThreadTimeline>[0],
-      "historyControls" | "turnItemSource" | "onImageExpand" | "onFileOpen" | "renderHtmlRender"
-    >
-  >,
+  } & Pick<React.ComponentProps<typeof MessagesTimeline>, "citationScope" | "onCiteAssistantText"> &
+    Partial<
+      Pick<
+        Parameters<typeof ReadOnlyThreadTimeline>[0],
+        "historyControls" | "turnItemSource" | "onImageExpand" | "onFileOpen" | "renderHtmlRender"
+      >
+    >,
 ) {
   const {
     threadKey,
@@ -148,6 +149,10 @@ export function ThreadMessageTimeline(
             runningRunId={runningRunId}
             turnDiffSummaries={NO_TURN_DIFFS}
             runs={props.runs ?? NO_TURN_DIFFS}
+            {...(props.onCiteAssistantText && {
+              onCiteAssistantText: props.onCiteAssistantText,
+              citationScope: props.citationScope,
+            })}
             routeThreadKey={threadKey}
             onOpenThread={ignore}
             supportsConversationRollback={false}

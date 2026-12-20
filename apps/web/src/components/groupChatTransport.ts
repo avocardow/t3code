@@ -42,7 +42,7 @@ export async function sendGroupTurn(
 ) {
   await dispatch(ref, {
     type: "message.dispatch",
-    commandId: CommandId.make(randomUUID()),
+    commandId: CommandId.make(messageId),
     threadId: ref.threadId,
     messageId,
     text,
@@ -122,22 +122,38 @@ async function loadTurn({ environmentId, threadId }: ScopedThreadRef, messageId:
     environmentId,
     input: {
       threadId,
-      fields: ["runs", "messages", "turnItems"],
+      fields: ["runs", "messages", "turnItems", "providerTurns"],
       acceptPrunedOffWindowMessages: true,
     },
   });
   if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-  return selectGroupTurn(result.value, threadId, messageId);
+  const turn = selectGroupTurn(result.value, threadId, messageId);
+  if (!turn) return null;
+  const usage = turn.answer?.providerTurnId
+    ? result.value.providerTurns?.find((t) => t.id === turn.answer?.providerTurnId)?.tokenUsage
+    : undefined;
+  return {
+    ...turn,
+    ...(usage?.inputTokens !== undefined &&
+      usage.outputTokens !== undefined && { tokens: usage.inputTokens + usage.outputTokens }),
+  };
 }
 
 export async function readGroupTurn(
   ref: ScopedThreadRef,
   messageId: MessageId,
-): Promise<{ status: "pending" | "failed" | "done"; text: string; model?: string }> {
+  confirmMissing = false,
+): Promise<{
+  status: "missing" | "pending" | "failed" | "done";
+  text: string;
+  tokens?: number;
+  model?: string;
+}> {
   const turn = await loadTurn(ref, messageId);
   const failed = { status: "failed", text: "" } as const;
   if (turn?.steered) return failed;
   // The initial shell notification can arrive before dispatch commits.
+  if (!turn && confirmMissing) return { status: "missing", text: "" };
   if (!turn || pending.has(turn.run.status)) return { status: "pending", text: "" };
   const { run, answer, messages } = turn;
   if (run.status !== "completed") return failed;
@@ -153,7 +169,14 @@ export async function readGroupTurn(
           !m.streaming,
       )?.text
     : answer.text;
-  return text?.trim() ? { status: "done", text, model: run.modelSelection?.model } : failed;
+  return text?.trim()
+    ? {
+        status: "done",
+        text,
+        ...(turn.tokens !== undefined && { tokens: turn.tokens }),
+        model: run.modelSelection?.model,
+      }
+    : failed;
 }
 
 const pending = new Set(["preparing", "queued", "starting", "running", "waiting"]);
@@ -167,4 +190,15 @@ export async function cancelGroupTurn(ref: ScopedThreadRef, messageId: MessageId
     threadId: ref.threadId,
     runId: turn.run.id,
   });
+}
+
+export async function matchesGroupRun(ref: ScopedThreadRef, runId: string, ids: Set<string>) {
+  const result = await runAtomCommand(appAtomRegistry, projection, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, fields: ["runs"] },
+  });
+  return (
+    result._tag === "Success" &&
+    result.value.runs.some((r) => r.id === runId && ids.has(r.userMessageId))
+  );
 }

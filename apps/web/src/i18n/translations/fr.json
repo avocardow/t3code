@@ -23901,5 +23901,26 @@
   "5e4ba6ce03a0548c": "Groupe",
   "bdc55edd98955684": "Créer une discussion de groupe",
   "66794cb1a52a151b": "Discussions de groupe",
-  "97a0be8bc36fc287": "Terminer la discussion de groupe"
+  "97a0be8bc36fc287": "Terminer la discussion de groupe",
+  "aee4d40cbe5b93ac": "Gérer les participants",
+  "bf9e15640443df89": "Les nouveaux participants reçoivent la conversation quand ils sont mentionnés.",
+  "40b19c685ea71d8c": "Peu de contexte restant",
+  "b7cfaaf63ae3a5cf": ["Mentionner ", ["handle"]],
+  "0280e382539ffdde": ["Jetons du groupe : ", ["count"]],
+  "b90b9020a9a59018": "Attendez les réponses et gardez au moins deux participants, ou terminez la discussion de groupe.",
+  "34ef403e58538506": "Non lu",
+  "d9e98d0a9ae597fc": "Réactiver les notifications du groupe",
+  "7c9fd90a9c37dbac": "Mettre le groupe en sourdine",
+  "1e7f58b16021f3bb": "Limite de réponses automatiques",
+  "9accafec685fafbf": "Exporter la discussion de groupe",
+  "60dce58d5a16fcaa": "Créer une discussion de groupe",
+  "d993859686e3b23b": "Échec de la requête de groupe",
+  "6b67d75d1ab8e512": [
+    "À ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3acc3e1bfcbcb466": "Aucun agent ne répondra"
 }

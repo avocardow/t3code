@@ -1,3 +1,12 @@
+import { openThreadGroupDialog } from "../ThreadGroupDialog";
+import {
+  BellOffIcon,
+  BellIcon,
+  DownloadIcon,
+  UsersIcon,
+  CheckIcon as SelectedIcon,
+} from "lucide-react";
+import { downloadPlanAsTextFile } from "../../proposedPlan";
 import { useNavigate, useLocation } from "@tanstack/react-router";
 import { useSidebarMobile } from "../ui/sidebar";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -45,7 +54,7 @@ import {
 } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { groupChatRoute, useIsChat } from "../groupChat";
+import { groupChatRoute, useChats, updateChat, exportChat } from "../groupChat";
 import { ThreadGroupIcon } from "../ProjectFavicon";
 import { projectIconTintClassName } from "../../projectIconColors";
 import {
@@ -260,7 +269,7 @@ export function SidebarThreadGroup(props: {
   timestampFormat: TimestampFormat;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
-  onEdit: (action: "rename" | "dissolve" | "end-chat") => void;
+  onEdit: (action: "rename" | "dissolve" | "end-chat" | "create-chat") => void;
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
@@ -268,7 +277,12 @@ export function SidebarThreadGroup(props: {
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
-  const isChat = useIsChat(group.id);
+  const chat = useChats((chats) => chats.find((c) => c.id === group.id && !c.ended));
+  const isChat = !!chat;
+  const unread =
+    chat &&
+    !chat.muted &&
+    chat.messages.slice(chat.read ?? chat.messages.length).some((message) => message.author);
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const selected = useLocation({
@@ -433,7 +447,16 @@ export function SidebarThreadGroup(props: {
       >
         {isChat ? (
           <>
-            <MessagesSquareIcon aria-hidden className="size-4 shrink-0 text-info-foreground" />
+            <span className="relative shrink-0 text-info-foreground">
+              <MessagesSquareIcon aria-hidden className="size-4" />
+              {unread && !selected && (
+                <span className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-info-foreground ring-1 ring-sidebar">
+                  <span className="sr-only">
+                    <T>Unread</T>
+                  </span>
+                </span>
+              )}
+            </span>
             <span className="sr-only">
               <T>Group chat</T>
             </span>
@@ -626,6 +649,73 @@ export function SidebarThreadGroup(props: {
             </MenuSub>
           )}
           <MenuSeparator />
+          {chat ? (
+            <>
+              <MenuItem
+                disabled={!props.canEdit}
+                onClick={() => openThreadGroupDialog({ kind: "participants", group })}
+              >
+                <UsersIcon />
+                <T>Manage participants</T>
+              </MenuItem>
+              <MenuItem
+                onClick={() =>
+                  updateChat(group.id, (current) => ({ ...current, muted: !current.muted }))
+                }
+              >
+                {chat.muted ? (
+                  <>
+                    <BellIcon />
+                    <T>Unmute group chat</T>
+                  </>
+                ) : (
+                  <>
+                    <BellOffIcon />
+                    <T>Mute group chat</T>
+                  </>
+                )}
+              </MenuItem>
+              <MenuSub>
+                <MenuSubTrigger>
+                  <MessagesSquareIcon />
+                  <T>Automatic reply limit</T>
+                </MenuSubTrigger>
+                <MenuSubPopup>
+                  {[0, 2, 4, 8, 16].map((limit) => (
+                    <MenuItem
+                      key={limit}
+                      onClick={() =>
+                        updateChat(group.id, (current) => ({ ...current, replyLimit: limit }))
+                      }
+                    >
+                      {limit}
+                      {limit === (chat.replyLimit ?? 8) && <SelectedIcon />}
+                    </MenuItem>
+                  ))}
+                </MenuSubPopup>
+              </MenuSub>
+              <MenuItem
+                onClick={() =>
+                  downloadPlanAsTextFile(
+                    chat.name.replace(/[^\p{L}\p{N} _-]/gu, "_") + ".md",
+                    exportChat(chat),
+                  )
+                }
+              >
+                <DownloadIcon />
+                <T>Export group chat</T>
+              </MenuItem>
+              <MenuSeparator />
+            </>
+          ) : (
+            <MenuItem
+              disabled={!props.canEdit || members.length < 2}
+              onClick={() => props.onEdit("create-chat")}
+            >
+              <MessagesSquareIcon />
+              <T>Create group chat</T>
+            </MenuItem>
+          )}
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
             <PencilIcon />
             <T>Edit group</T>

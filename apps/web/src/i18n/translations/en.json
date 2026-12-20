@@ -23485,5 +23485,26 @@
   "5e4ba6ce03a0548c": "Group",
   "bdc55edd98955684": "Create group chat",
   "66794cb1a52a151b": "Group chats",
-  "97a0be8bc36fc287": "End group chat"
+  "97a0be8bc36fc287": "End group chat",
+  "aee4d40cbe5b93ac": "Manage participants",
+  "bf9e15640443df89": "New participants receive the conversation when mentioned.",
+  "40b19c685ea71d8c": "Low context",
+  "b7cfaaf63ae3a5cf": ["Mention ", ["handle"]],
+  "0280e382539ffdde": ["Group tokens: ", ["count"]],
+  "b90b9020a9a59018": "Wait for replies and keep at least two participants, or end the group chat.",
+  "34ef403e58538506": "Unread",
+  "d9e98d0a9ae597fc": "Unmute group chat",
+  "7c9fd90a9c37dbac": "Mute group chat",
+  "1e7f58b16021f3bb": "Automatic reply limit",
+  "9accafec685fafbf": "Export group chat",
+  "60dce58d5a16fcaa": "Create group chat",
+  "d993859686e3b23b": "Group chat request failed",
+  "6b67d75d1ab8e512": [
+    "To ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3acc3e1bfcbcb466": "No agents will reply"
 }

@@ -23626,5 +23626,26 @@
   "5e4ba6ce03a0548c": "Grupp",
   "bdc55edd98955684": "Skapa gruppchatt",
   "66794cb1a52a151b": "Gruppchattar",
-  "97a0be8bc36fc287": "Avsluta gruppchatt"
+  "97a0be8bc36fc287": "Avsluta gruppchatt",
+  "aee4d40cbe5b93ac": "Hantera deltagare",
+  "bf9e15640443df89": "Nya deltagare får konversationen när de omnämns.",
+  "40b19c685ea71d8c": "Lite kontext kvar",
+  "b7cfaaf63ae3a5cf": ["Omnämn ", ["handle"]],
+  "0280e382539ffdde": ["Grupptoken: ", ["count"]],
+  "b90b9020a9a59018": "Vänta på svar och behåll minst två deltagare eller avsluta gruppchatten.",
+  "34ef403e58538506": "Oläst",
+  "d9e98d0a9ae597fc": "Aktivera aviseringar för gruppchatten",
+  "7c9fd90a9c37dbac": "Tysta gruppchatten",
+  "1e7f58b16021f3bb": "Gräns för automatiska svar",
+  "9accafec685fafbf": "Exportera gruppchatt",
+  "60dce58d5a16fcaa": "Skapa gruppchatt",
+  "d993859686e3b23b": "Begäran i gruppchatten misslyckades",
+  "6b67d75d1ab8e512": [
+    "Till ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3acc3e1bfcbcb466": "Inga agenter kommer att svara"
 }

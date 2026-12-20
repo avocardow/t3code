@@ -1575,9 +1575,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     groupChat && composerTrigger
       ? [
           ...(composerTrigger.kind === "path"
-            ? groupChat.participants.filter((p) =>
-                p.label.toLowerCase().includes(composerTrigger.query.toLowerCase()),
-              )
+            ? [
+                ...groupChat.participants.filter((p) =>
+                  p.label.toLowerCase().includes(composerTrigger.query.toLowerCase()),
+                ),
+                ...("everyone".startsWith(composerTrigger.query.toLowerCase()) &&
+                !groupChat.participants.some((p) => p.label === "everyone") &&
+                groupChat.participants[0]
+                  ? [
+                      {
+                        ...groupChat.participants[0],
+                        id: "group-all-participants",
+                        label: "@everyone",
+                        description: groupChat.name,
+                      },
+                    ]
+                  : []),
+              ]
             : []),
           ...normalMenuItems.filter(
             (item) =>
@@ -2818,12 +2832,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (item.type === "thread") {
       if (trigger.kind !== "path") return;
+      const everyone = groupChat && item.id === "group-all-participants";
       const shell = readThreadShell(item.thread);
-      if (!shell) return;
-      const record = scopedRecord(
-        threadContextRecord(item.thread, isGroup ? item.label : shell.title),
+      if (!shell && !groupChat) return;
+      const records = (everyone ? groupChat.participants : [item]).map((p) =>
+        scopedRecord(threadContextRecord(p.thread, isGroup ? p.label : shell!.title)),
       );
-      const replacement = `${formatInlineContextReference(threadContextReference(record))} `;
+      const replacement = records
+        .map((record) => formatInlineContextReference(threadContextReference(record)) + " ")
+        .join("");
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2833,7 +2850,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
       });
       if (applied) {
-        addComposerDraftThreadContexts(attachmentDraftTarget, [record], {
+        addComposerDraftThreadContexts(attachmentDraftTarget, records, {
           appendReference: false,
         });
         setComposerHighlightedItemId(null);

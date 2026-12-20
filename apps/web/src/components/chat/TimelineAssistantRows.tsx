@@ -1,3 +1,4 @@
+import { mentionParticipant } from "../groupChatReply";
 import { GroupTurnActivity } from "../GroupTurnActivity";
 import { GroupMemberIdentity } from "../GroupMemberIdentity";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
@@ -333,7 +334,9 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
-
+  const gt = useGT();
+  const author = message.groupAuthor;
+  const room = author?.replyChatId;
   return (
     <div
       className={cn(
@@ -352,6 +355,22 @@ function AssistantMessageMeta({
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
+      {author && room && !message.streaming && (
+        <SharedTooltipTrigger
+          label={gt`Reply to this response`}
+          render={
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost-muted"
+              aria-label={gt`Reply to this response`}
+              onClick={() => mentionParticipant(room, author.name)}
+            />
+          }
+        >
+          <ReplyIcon className="size-3" />
+        </SharedTooltipTrigger>
+      )}
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}

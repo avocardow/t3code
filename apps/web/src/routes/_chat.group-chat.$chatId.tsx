@@ -1,8 +1,9 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { GroupChatView } from "../components/GroupChatView";
-import { useChats } from "../components/groupChat";
+import { useChats, loadChats } from "../components/groupChatStorage";
 
 export const Route = createFileRoute("/_chat/group-chat/$chatId")({
+  beforeLoad: () => loadChats(),
   component: GroupChatRoute,
 });
 

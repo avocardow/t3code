@@ -1,6 +1,5 @@
 import {
   formatComposerContextReference,
-  markdownLinkExclusionRanges,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import type { ChatMarkdownContextReference } from "./ChatMarkdown";
@@ -12,12 +11,10 @@ export function groupMentionMarkdown(members: readonly Member[]) {
   return (source: string) => {
     const ranges = groupMentions(members, source);
     if (!ranges.length) return null;
-    const excluded = markdownLinkExclusionRanges(source);
     const records = new Map<string, Member>();
     let text = "",
       cursor = 0;
     for (const { start, end, member } of ranges) {
-      if (excluded.some((r) => r.start <= start && start < r.end)) continue;
       const contextId = toComposerContextId("group-" + start);
       records.set(contextId, member);
       text +=

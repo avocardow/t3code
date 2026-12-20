@@ -23864,5 +23864,26 @@
   "5e4ba6ce03a0548c": "Gruppe",
   "bdc55edd98955684": "Gruppenchat erstellen",
   "66794cb1a52a151b": "Gruppenchats",
-  "97a0be8bc36fc287": "Gruppenchat beenden"
+  "97a0be8bc36fc287": "Gruppenchat beenden",
+  "aee4d40cbe5b93ac": "Teilnehmer verwalten",
+  "bf9e15640443df89": "Neue Teilnehmer erhalten die Unterhaltung, wenn sie erwähnt werden.",
+  "40b19c685ea71d8c": "Wenig Kontext übrig",
+  "b7cfaaf63ae3a5cf": [["handle"], " erwähnen"],
+  "0280e382539ffdde": ["Gruppen-Token: ", ["count"]],
+  "b90b9020a9a59018": "Warte auf die Antworten und behalte mindestens zwei Teilnehmer oder beende den Gruppenchat.",
+  "34ef403e58538506": "Ungelesen",
+  "d9e98d0a9ae597fc": "Gruppenchat wieder aktivieren",
+  "7c9fd90a9c37dbac": "Gruppenchat stummschalten",
+  "1e7f58b16021f3bb": "Limit für automatische Antworten",
+  "9accafec685fafbf": "Gruppenchat exportieren",
+  "60dce58d5a16fcaa": "Gruppenchat erstellen",
+  "d993859686e3b23b": "Gruppenchat-Anfrage fehlgeschlagen",
+  "6b67d75d1ab8e512": [
+    "An ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3acc3e1bfcbcb466": "Keine Agenten werden antworten"
 }

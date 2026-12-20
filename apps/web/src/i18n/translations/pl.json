@@ -25498,5 +25498,26 @@
   "5e4ba6ce03a0548c": "Grupa",
   "bdc55edd98955684": "Utwórz czat grupowy",
   "66794cb1a52a151b": "Czaty grupowe",
-  "97a0be8bc36fc287": "Zakończ czat grupowy"
+  "97a0be8bc36fc287": "Zakończ czat grupowy",
+  "aee4d40cbe5b93ac": "Zarządzaj uczestnikami",
+  "bf9e15640443df89": "Nowi uczestnicy otrzymają rozmowę po wzmiance o nich.",
+  "40b19c685ea71d8c": "Mało miejsca na kontekst",
+  "b7cfaaf63ae3a5cf": ["Wspomnij ", ["handle"]],
+  "0280e382539ffdde": ["Tokeny grupy: ", ["count"]],
+  "b90b9020a9a59018": "Poczekaj na odpowiedzi i pozostaw co najmniej dwóch uczestników lub zakończ czat grupowy.",
+  "34ef403e58538506": "Nieprzeczytane",
+  "d9e98d0a9ae597fc": "Włącz powiadomienia czatu grupowego",
+  "7c9fd90a9c37dbac": "Wycisz czat grupowy",
+  "1e7f58b16021f3bb": "Limit automatycznych odpowiedzi",
+  "9accafec685fafbf": "Eksportuj czat grupowy",
+  "60dce58d5a16fcaa": "Utwórz czat grupowy",
+  "d993859686e3b23b": "Nie udało się wysłać żądania czatu grupowego",
+  "6b67d75d1ab8e512": [
+    "Do ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3acc3e1bfcbcb466": "Żaden agent nie odpowie"
 }

@@ -1,3 +1,4 @@
+import { mentionParticipant } from "./groupChatReply";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -37,7 +38,7 @@ import {
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { GroupTurnActivity } from "./GroupTurnActivity";
-import { GroupMemberIdentity } from "./GroupMemberIdentity";
+import { GroupMemberIdentity, GroupMemberIcon } from "./GroupMemberIdentity";
 import { ProviderModelPicker } from "./chat/ProviderModelPicker";
 import { cancelHeldComposerSend } from "./chat/preparingComposerImages";
 import { useApplyThreadModelPick } from "./chat/useApplyThreadModelPick";
@@ -46,7 +47,7 @@ import { ThreadDetailsSection } from "./chat/ThreadDetailsSection";
 import { ThreadDetailsContext, ThreadDetailsUsage } from "./chat/ThreadDetailsUsage";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
-import { type Chat, groupChatRoute, useChats } from "./groupChat";
+import { type Chat, type Member, groupChatRoute, useChats } from "./groupChat";
 import { readGroupContext } from "./groupChatTransport";
 import { Select, SelectTrigger, SelectPopup, SelectItem } from "./ui/select";
 
@@ -100,6 +101,7 @@ function EnvironmentDetails({
   environmentId: Chat["environmentId"];
   mixed: boolean;
 }) {
+  const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const label = useEnvironmentLabel(mixed ? environmentId : null);
   const visible = useClientSettings(resolveThreadDetailsVisibility);
@@ -112,6 +114,9 @@ function EnvironmentDetails({
   const rows = chat.members.map(({ id, handle, environmentId: host }, index) => {
     if (host !== environmentId) return null;
     const member = members[index];
+    const tokens = visible.usage
+      ? chat.messages.reduce((sum, m) => (m.author === handle ? sum + (m.tokens ?? 0) : sum), 0)
+      : 0;
     const selection = member?.modelSelection;
     const instance = member?.runtime?.providerInstanceId ?? selection?.instanceId;
     const provider = providers.find((p) => p.instanceId === instance);
@@ -132,21 +137,45 @@ function EnvironmentDetails({
     const turn = chat.pending.find((p) => p.threadId === id && p.environmentId === environmentId);
     return (
       <ThreadDetailsSection
-        key={id}
+        key={environmentId + ":" + id}
         headingId={"group-member-" + environmentId + "-" + id}
         title={handle}
         showHeading={false}
       >
-        <div className={memberAccent(index)}>
+        <div
+          className={
+            memberAccent(chat.members[index]?.accent ?? index) +
+            " flex flex-wrap items-center rounded-lg bg-(--speaker)/7 dark:bg-(--speaker)/10"
+          }
+        >
           <ThreadDetailsControl
-            className="group/member bg-(--speaker)/7 dark:bg-(--speaker)/10"
-            render={<Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} />}
+            className="min-w-0 flex-1"
+            render={
+              chat.ended ? (
+                <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} />
+              ) : (
+                <button
+                  type="button"
+                  aria-label={gt`Mention ${{ handle }}`}
+                  onClick={() => mentionParticipant(chat.id, handle)}
+                />
+              )
+            }
           >
             <GroupMemberIdentity threadRef={ref} handle={handle} compact />
-            <ArrowUpRightIcon className="size-3.5 text-muted-foreground opacity-0 group-hover/member:opacity-100 group-focus-visible/member:opacity-100" />
           </ThreadDetailsControl>
+          {!chat.ended && (
+            <Link
+              className="p-1.5 text-muted-foreground hover:text-foreground"
+              aria-label={handle}
+              to="/$environmentId/$threadId"
+              params={buildThreadRouteParams(ref)}
+            >
+              <ArrowUpRightIcon className="size-3.5" />
+            </Link>
+          )}
           {(turn || label) && (
-            <div className="flex items-center gap-1 px-2.5 text-xs text-muted-foreground">
+            <div className="flex w-full items-center gap-1 px-2.5 text-xs text-muted-foreground">
               {label && <span className="truncate">{label}</span>}
               {turn && (
                 <GroupTurnActivity
@@ -173,6 +202,9 @@ function EnvironmentDetails({
               <span className="truncate">{name}</span>
             </div>
           )
+        )}
+        {tokens > 0 && (
+          <div className="px-2.5 pt-1 text-xs text-muted-foreground">{gt`Group tokens: ${{ count: tokens.toLocaleString() }}`}</div>
         )}
         {visible.context && member && <MemberContext member={member} />}
       </ThreadDetailsSection>
@@ -336,5 +368,53 @@ function ChatSwitcher({ chat }: { chat: Chat }) {
         </Select>
       </div>
     </>
+  );
+}
+
+export function RecipientChip({
+  chat,
+  member,
+  length,
+}: {
+  chat: Chat;
+  member: Member;
+  length: number;
+}) {
+  const ref = scopeThreadRef(member.environmentId, member.id);
+
+  const visible = useClientSettings(resolveThreadDetailsVisibility);
+  const [usage, setUsage] = useState<ContextWindowSnapshot | null>(null);
+  const gt = useGT();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the context snapshot once when a recipient is mentioned, never per keystroke.
+  useEffect(() => {
+    if (!visible.context) return;
+    let current = true;
+    void readGroupContext(scopeThreadRef(member.environmentId, member.id))
+      .then((snapshot) => {
+        if (current) setUsage(snapshot);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [visible.context, member.id, member.environmentId]);
+  const chars = chat.messages
+    .slice(member.through ?? 0)
+    .reduce((n, m) => n + m.text.length, length);
+  const warning =
+    visible.context &&
+    usage?.remainingTokens != null &&
+    (chars / 3 >= usage.remainingTokens / 2 || (usage.usedPercentage ?? 0) >= 90);
+  return (
+    <span
+      className={
+        memberAccent(member.accent ?? chat.members.indexOf(member)) +
+        " inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-(--speaker)/10 px-1.5 py-0.5 text-foreground"
+      }
+    >
+      <GroupMemberIcon threadRef={ref} />
+      <span className="truncate">{member.handle}</span>
+      {warning && <span className="text-warning-foreground">{gt`Low context`}</span>}
+    </span>
   );
 }

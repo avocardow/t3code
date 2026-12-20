@@ -1,3 +1,5 @@
+import { activeChat } from "./groupChat";
+import { matchesGroupRun } from "./groupChatTransport";
 import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -386,7 +388,22 @@ export function startThreadNotifications(
       gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
         const state = entry.previous.get(threadId);
         if (!state) return;
-        void getMessages().then((m) => {
+        void getMessages().then(async (m) => {
+          const group = state.raw.group && activeChat(state.raw.group.id);
+          if (kind === "completion" && group?.muted && state.raw.latestRunId) {
+            const ids = new Set<string>();
+            for (const p of group.pending)
+              if (p.environmentId === environmentId && p.threadId === threadId)
+                ids.add(p.messageId);
+            for (const m of group.messages) if (m.author && m.id) ids.add(m.id);
+            if (
+              ids.size &&
+              (await matchesGroupRun({ environmentId, threadId }, state.raw.latestRunId, ids).catch(
+                () => false,
+              ))
+            )
+              return;
+          }
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);
           if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {

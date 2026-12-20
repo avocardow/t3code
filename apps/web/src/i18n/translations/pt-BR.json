@@ -23802,5 +23802,26 @@
   "5e4ba6ce03a0548c": "Grupo",
   "bdc55edd98955684": "Criar conversa em grupo",
   "66794cb1a52a151b": "Conversas em grupo",
-  "97a0be8bc36fc287": "Encerrar conversa em grupo"
+  "97a0be8bc36fc287": "Encerrar conversa em grupo",
+  "aee4d40cbe5b93ac": "Gerenciar participantes",
+  "bf9e15640443df89": "Novos participantes recebem a conversa quando são mencionados.",
+  "40b19c685ea71d8c": "Pouco contexto restante",
+  "b7cfaaf63ae3a5cf": ["Mencionar ", ["handle"]],
+  "0280e382539ffdde": ["Tokens do grupo: ", ["count"]],
+  "b90b9020a9a59018": "Aguarde as respostas e mantenha pelo menos dois participantes ou encerre a conversa em grupo.",
+  "34ef403e58538506": "Não lida",
+  "d9e98d0a9ae597fc": "Reativar notificações do grupo",
+  "7c9fd90a9c37dbac": "Silenciar conversa em grupo",
+  "1e7f58b16021f3bb": "Limite de respostas automáticas",
+  "9accafec685fafbf": "Exportar conversa em grupo",
+  "60dce58d5a16fcaa": "Criar conversa em grupo",
+  "d993859686e3b23b": "Falha na solicitação da conversa em grupo",
+  "6b67d75d1ab8e512": [
+    "Para ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3acc3e1bfcbcb466": "Nenhum agente responderá"
 }

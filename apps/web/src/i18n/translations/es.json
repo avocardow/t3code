@@ -23793,5 +23793,26 @@
   "5e4ba6ce03a0548c": "Grupo",
   "bdc55edd98955684": "Crear chat de grupo",
   "66794cb1a52a151b": "Chats de grupo",
-  "97a0be8bc36fc287": "Finalizar chat de grupo"
+  "97a0be8bc36fc287": "Finalizar chat de grupo",
+  "aee4d40cbe5b93ac": "Gestionar participantes",
+  "bf9e15640443df89": "Los nuevos participantes reciben la conversación cuando se les menciona.",
+  "40b19c685ea71d8c": "Queda poco contexto",
+  "b7cfaaf63ae3a5cf": ["Mencionar a ", ["handle"]],
+  "0280e382539ffdde": ["Tokens del grupo: ", ["count"]],
+  "b90b9020a9a59018": "Espera las respuestas y mantén al menos dos participantes o finaliza el chat grupal.",
+  "34ef403e58538506": "Sin leer",
+  "d9e98d0a9ae597fc": "Activar notificaciones del chat grupal",
+  "7c9fd90a9c37dbac": "Silenciar chat grupal",
+  "1e7f58b16021f3bb": "Límite de respuestas automáticas",
+  "9accafec685fafbf": "Exportar chat grupal",
+  "60dce58d5a16fcaa": "Crear chat grupal",
+  "d993859686e3b23b": "Error en la solicitud del chat grupal",
+  "6b67d75d1ab8e512": [
+    "Para ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3acc3e1bfcbcb466": "Ningún agente responderá"
 }

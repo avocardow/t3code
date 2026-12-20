@@ -1,3 +1,5 @@
+import { renderAssistantCitationsAsText } from "@t3tools/shared/assistantCitations";
+import { Button } from "./ui/button";
 import { useAtomValue } from "@effect/atom-react";
 import { randomUUID } from "../lib/utils";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -13,7 +15,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { T, Var, useGT } from "gt-react";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTheme } from "~/hooks/useTheme";
 import { isElectron } from "../env";
 import {
@@ -50,10 +52,24 @@ import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { MarkdownMentions } from "./ChatMarkdown";
 import { groupMentionMarkdown } from "./groupMentions";
-import { mentionedMembers, type Chat, postMessage, stopChat } from "./groupChat";
-import { metadata, storeGroupFiles, useGroupFileUrls, deleteGroupFiles } from "./groupChatFiles";
+import {
+  retryDelivery,
+  expandEveryone,
+  updateChat,
+  mentionedMembers,
+  type Chat,
+  postMessage,
+  stopChat,
+} from "./groupChat";
+import {
+  useGroupDraftFiles,
+  metadata,
+  storeGroupFiles,
+  useGroupFileUrls,
+  deleteGroupFiles,
+} from "./groupChatFiles";
 import { PopoverCreateHandle } from "./ui/popover";
-import { GroupChatDetails, memberAccent } from "./GroupChatDetails";
+import { GroupChatDetails, memberAccent, RecipientChip } from "./GroupChatDetails";
 import { SidebarInset } from "./ui/sidebar";
 import { toastManager } from "./ui/toast";
 
@@ -82,7 +98,7 @@ export function GroupChatView({ chat }: { chat: Chat }) {
       (t) => t?.environmentId === first.environmentId && t.projectId === first.projectId,
     );
   const project = useProject(
-    sharedProject ? { environmentId: chat.environmentId, projectId: first.projectId } : null,
+    sharedProject ? { environmentId: first.environmentId, projectId: first.projectId } : null,
   );
   const checkout =
     sharedProject &&
@@ -156,10 +172,27 @@ export function GroupChatView({ chat }: { chat: Chat }) {
 }
 function Conversation({ chat }: { chat: Chat }) {
   const allowed = useEnvironmentsWithScope(chat.members, AuthOrchestrationOperateScope);
-  const [renderMentions] = useState(() => groupMentionMarkdown(chat.members));
+  const composer = useRef<ChatComposerHandle>(null);
+  const authors = [...chat.members, ...(chat.former ?? [])];
+  const renderMentions = groupMentionMarkdown(authors);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Mark delivered replies seen only while the window has focus.
+  useEffect(() => {
+    function mark() {
+      if (document.hasFocus() && (chat.read ?? 0) < chat.messages.length)
+        void updateChat(chat.id, (current) =>
+          (current.read ?? 0) < chat.messages.length
+            ? { ...current, read: chat.messages.length }
+            : undefined,
+        );
+    }
+    mark();
+    window.addEventListener("focus", mark);
+    return () => window.removeEventListener("focus", mark);
+  }, [chat.id, chat.messages.length, chat.read]);
   const urls = useGroupFileUrls(
     chat.messages.flatMap((m) => m.attachments?.map((a) => a.id) ?? []),
   );
+  const [entryCache] = useState(() => new Map<string, TimelineEntry>());
   const messages = [
     ...chat.messages.map((message, index) => ({
       ...message,
@@ -188,10 +221,19 @@ function Conversation({ chat }: { chat: Chat }) {
       live,
       position,
     }): TimelineEntry => {
-      const indexOfMember = author ? chat.members.findIndex((m) => m.handle === author) : -1;
-      const member = chat.members[indexOfMember];
+      const indexOfMember = author ? authors.findIndex((m) => m.handle === author) : -1;
+      const member = authors[indexOfMember];
       const id = savedId ?? MessageId.make(chat.id + "-" + position);
-      return {
+      const cacheKey = JSON.stringify([
+        id,
+        live,
+        chat.ended,
+        indexOfMember,
+        !!member && chat.members.includes(member),
+      ]);
+      const cached = entryCache.get(cacheKey);
+      if (cached && !attachments) return cached;
+      const entry: TimelineEntry = {
         id,
         kind: "message",
         createdAt,
@@ -205,8 +247,11 @@ function Conversation({ chat }: { chat: Chat }) {
             groupAuthor: {
               name: author,
               ...(live && { chatId: chat.id }),
+              ...(!chat.ended &&
+                member &&
+                chat.members.includes(member) && { replyChatId: chat.id }),
               model,
-              accent: memberAccent(indexOfMember),
+              accent: memberAccent(member?.accent ?? indexOfMember),
               threadRef: member ? scopeThreadRef(member.environmentId, member.id) : null,
             },
           }),
@@ -218,6 +263,8 @@ function Conversation({ chat }: { chat: Chat }) {
           runId: author ? RunId.make(id) : null,
         },
       };
+      if (!attachments && !live) entryCache.set(cacheKey, entry);
+      return entry;
     },
   );
   return (
@@ -231,6 +278,12 @@ function Conversation({ chat }: { chat: Chat }) {
       </div>
       <ThreadMessageTimeline
         threadKey={chat.id}
+        {...(!chat.ended &&
+          allowed.size && {
+            citationScope: scopeThreadRef(chat.environmentId, ThreadId.make(chat.id)),
+            onCiteAssistantText: (citation, anchor) =>
+              composer.current?.citeAssistantText(citation, anchor) ?? false,
+          })}
         entries={entries}
         onImageExpand={(preview) => openExpandedImagePreview(chat.id, preview, true)}
         onFileOpen={(file) => {
@@ -248,7 +301,14 @@ function Conversation({ chat }: { chat: Chat }) {
               <T>This group chat has ended.</T>
             </p>
           ) : (
-            allowed.size > 0 && <Composer entries={entries} chat={chat} scrollToEnd={scrollToEnd} />
+            allowed.size > 0 && (
+              <Composer
+                composer={composer}
+                entries={entries}
+                chat={chat}
+                scrollToEnd={scrollToEnd}
+              />
+            )
           )
         }
       </ThreadMessageTimeline>
@@ -259,6 +319,7 @@ function Conversation({ chat }: { chat: Chat }) {
 const noop = () => {};
 
 function Composer({
+  composer,
   chat,
   scrollToEnd,
   entries,
@@ -266,20 +327,23 @@ function Composer({
   chat: Chat;
   scrollToEnd: () => void;
   entries: TimelineEntry[];
+  composer: React.RefObject<ChatComposerHandle | null>;
 }) {
   const gt = useGT();
   const { resolvedTheme } = useTheme();
-  const composer = useRef<ChatComposerHandle>(null);
+
   const prompt = useRef("");
   const [busy, setBusy] = useState(false);
   const identities = useEnvironmentIdentities();
   const [target] = useState(() => scopeThreadRef(chat.environmentId, ThreadId.make(chat.id)));
   const draft = useComposerThreadDraft(target);
+  const allowed = useEnvironmentsWithScope(chat.members, AuthOrchestrationOperateScope);
+  useGroupDraftFiles(target, draft.files);
   function groupText({
     prompt,
     threadContexts,
   }: Pick<ReturnType<ChatComposerHandle["getSendContext"]>, "prompt" | "threadContexts">) {
-    return replaceComposerContextReferences(prompt, (ref) => {
+    return replaceComposerContextReferences(renderAssistantCitationsAsText(prompt), (ref) => {
       if (ref.kind === "file" || ref.kind === "image") return "";
       const record = threadContexts.find((r) => r.contextId === ref.contextId);
       if (!record) return ref.label;
@@ -290,7 +354,9 @@ function Composer({
     });
   }
   // Scope workspace suggestions to the first recipient without moving the group draft.
-  const member = mentionedMembers(chat.members, groupText(draft))[0] ?? chat.members[0]!;
+  const preview = expandEveryone(chat.members, groupText(draft));
+  const recipients = mentionedMembers(chat.members, preview);
+  const member = recipients[0] ?? chat.members[0]!;
   const { environmentId } = member;
   const thread = useQuietThreadShell(scopeThreadRef(environmentId, member.id));
   const project = useProject(thread ? { environmentId, projectId: thread.projectId } : null);
@@ -302,7 +368,7 @@ function Composer({
   async function submit() {
     const context = composer.current?.getSendContext();
     if (!context || busy) return;
-    const value = groupText(context);
+    const value = expandEveryone(chat.members, groupText(context));
     const files = [...context.images, ...context.files];
     if (!value.trim() && !files.length) return;
     const ids = files.map((f) => f.id);
@@ -315,6 +381,7 @@ function Composer({
       images: files.map((file) => ({ ...file, id: randomUUID() })),
     }));
     const uploadIds = batches.flatMap((batch) => batch.images.map((image) => image.id));
+    let stored = false;
     setBusy(true);
     try {
       for (const { environmentId, images } of batches)
@@ -332,8 +399,11 @@ function Composer({
         }
         uploads.set(batch.environmentId, ready);
       }
-      if (files.length) await storeGroupFiles(files);
-      const sent = postMessage(chat.id, value.trim(), {
+      if (files.length) {
+        await storeGroupFiles(files);
+        stored = true;
+      }
+      const sent = await postMessage(chat.id, value.trim(), {
         attachments: files.map(metadata),
         uploads,
       });
@@ -341,6 +411,7 @@ function Composer({
         deleteGroupFiles(ids);
         return;
       }
+      stored = false;
       const store = useComposerDraftStore.getState();
       const current = store.getComposerDraft(target);
       if (
@@ -355,8 +426,8 @@ function Composer({
         for (const image of context.images) URL.revokeObjectURL(image.previewUrl);
       }
       scrollToEnd();
-      await sent;
     } catch {
+      if (stored) deleteGroupFiles(ids);
       toastManager.add({ type: "error", title: gt`Group chat request failed` });
     } finally {
       for (const id of uploadIds) releaseAttachmentUpload(id);
@@ -366,6 +437,49 @@ function Composer({
   }
   return (
     <div className="chat-composer-lane pt-1.5 pb-4 sm:pt-2 sm:pb-5">
+      {chat.failed?.map((turn) => (
+        <div
+          key={turn.messageId}
+          className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"
+        >
+          <span className="truncate">
+            {turn.name} · <T>Group chat request failed</T>
+          </span>
+          <Button
+            disabled={!allowed.has(turn.environmentId)}
+            size="xs"
+            variant="ghost"
+            onClick={() => retryDelivery(chat.id, turn.messageId)}
+          >
+            <T>Retry</T>
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => retryDelivery(chat.id, turn.messageId, true)}
+          >
+            <T>Dismiss</T>
+          </Button>
+        </div>
+      ))}
+      {draft.prompt.trim() && (
+        <div className="truncate px-3 pb-1.5 text-xs text-muted-foreground" role="status">
+          {recipients.length ? (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="sr-only">
+                <T>
+                  To <Var>{recipients.map((m) => m.handle).join(", ")}</Var>
+                </T>
+              </span>
+              {recipients.map((m) => (
+                <RecipientChip key={m.handle} member={m} chat={chat} length={preview.length} />
+              ))}
+            </div>
+          ) : (
+            <T>No agents will reply</T>
+          )}
+        </div>
+      )}
       <ComposerSurface.Shell>
         <ComposerSurface.Host>
           <ChatComposer

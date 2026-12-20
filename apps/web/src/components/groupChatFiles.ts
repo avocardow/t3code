@@ -1,6 +1,11 @@
 import type { ChatAttachment } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
-import type { ComposerImageAttachment, ComposerFileAttachment } from "../composerDraftStore";
+import {
+  useComposerDraftStore,
+  type ComposerImageAttachment,
+  type ComposerFileAttachment,
+} from "../composerDraftStore";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 
 export type GroupFile = ComposerImageAttachment | ComposerFileAttachment;
 
@@ -8,7 +13,7 @@ export function metadata({ id, type, name, sizeBytes, mimeType }: GroupFile): Ch
   return { id, type, name, sizeBytes, mimeType };
 }
 
-// The parent has no server thread to own assets. Keep bytes out of the localStorage transcript.
+// The parent has no server thread to own assets. Keep bytes separate from transcript updates.
 async function filesTransaction(mode: IDBTransactionMode, run: (store: IDBObjectStore) => void) {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open("t3code:group-chat-files", 1);
@@ -75,4 +80,32 @@ export function useGroupFileUrls(ids: string[]) {
     [urls],
   );
   return urls;
+}
+
+export function useGroupDraftFiles(
+  target: ScopedThreadRef,
+  files: readonly ComposerFileAttachment[],
+) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Rehydrate non-image draft files and release the saved bytes when removed or sent.
+  useEffect(() => {
+    const key = "draft/" + target.threadId;
+    if (!files.length) {
+      deleteGroupFiles([key]);
+      return;
+    }
+    void filesTransaction("readwrite", (store) => {
+      const request = store.get(key);
+      request.onsuccess = () => {
+        const previous: Map<string, File> = request.result ?? new Map();
+        const next = new Map<string, File>();
+        for (const item of files) {
+          const bytes = item.file ?? previous.get(item.id);
+          if (!bytes) continue;
+          next.set(item.id, bytes);
+          if (!item.file) useComposerDraftStore.getState().restoreFileBytes(target, item.id, bytes);
+        }
+        store.put(next, key);
+      };
+    }).catch(() => {});
+  }, [target, files]);
 }

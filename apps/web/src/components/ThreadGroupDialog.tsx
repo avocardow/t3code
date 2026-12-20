@@ -1,3 +1,8 @@
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { useEnvironmentsWithScope } from "../state/session";
+import { useEnvironmentIdentities } from "../state/environments";
+import { GroupMemberIcon } from "./GroupMemberIdentity";
 import { useAtomValue } from "@effect/atom-react";
 import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -8,7 +13,7 @@ import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/th
 import type { ThreadGroup } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
-import { ListTreeIcon } from "lucide-react";
+import { ListTreeIcon, MessagesSquareIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
@@ -30,17 +35,18 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
-import { activeChat, renameChat } from "./groupChat";
+import { useChats, activeChat, changeParticipants, renameChat } from "./groupChat";
 import { ThreadGroupIcon } from "./ProjectFavicon";
 
 // The full Lucide set loads only when a group is edited.
 const GroupIconEditor = lazy(() => import("./ThreadGroupIconEditor"));
 
 type Thread = EnvironmentThreadShell;
-type Request =
+type GroupRequest =
   | { kind: "add"; threads: readonly Thread[] }
   | { kind: "rename" | "dissolve"; threads: readonly Thread[]; group: ThreadGroup };
 
+type Request = GroupRequest | { kind: "participants"; group: ThreadGroup };
 const useRequest = create<{ request: (Request & { key: string }) | null }>(() => ({
   request: null,
 }));
@@ -56,7 +62,11 @@ export function ThreadGroupDialogHost() {
   };
   return (
     <DialogWindow key={request.key} onWindowClosed={close}>
-      <ThreadGroupDialog request={request} close={close} />
+      {request.kind === "participants" ? (
+        <ParticipantPicker group={request.group} close={close} />
+      ) : (
+        <ThreadGroupDialog request={request} close={close} />
+      )}
     </DialogWindow>
   );
 }
@@ -78,9 +88,7 @@ export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null
     return null;
   return appAtomRegistry
     .get(environmentThreadShells.listedThreadGroupsAtom)
-    .filter(
-      (group) => !activeChat(group.id) && threads.some((thread) => thread.group?.id !== group.id),
-    );
+    .filter((group) => threads.some((thread) => thread.group?.id !== group.id));
 }
 
 /**
@@ -92,6 +100,26 @@ export function useSetThreadGroups() {
   const m = useMessages();
   const setGroup = useOrchestrationCommand(threadEnvironment.setGroup, { reportFailure: false });
   return async (changes: readonly GroupChange[]): Promise<readonly GroupChange[]> => {
+    const removed = new Map<string, Thread[]>();
+    const added = new Map<string, Thread[]>();
+    for (const { thread, group } of changes) {
+      if (thread.group && thread.group.id !== group?.id && activeChat(thread.group.id)) {
+        const id = thread.group.id;
+        removed.set(id, [...(removed.get(id) ?? []), thread]);
+      }
+      if (group && group.id !== thread.group?.id && activeChat(group.id))
+        added.set(group.id, [...(added.get(group.id) ?? []), thread]);
+    }
+    for (const [id, threads] of removed) {
+      const chat = activeChat(id)!;
+      if (chat.members.length - threads.length < 2 || chat.pending.length) {
+        toastManager.add({
+          type: "error",
+          title: gt`Wait for replies and keep at least two participants, or end the group chat.`,
+        });
+        return changes;
+      }
+    }
     const results = await Promise.all(
       changes.map(({ thread, group }) =>
         setGroup({
@@ -100,6 +128,13 @@ export function useSetThreadGroups() {
         }),
       ),
     );
+    for (const set of [removed, added])
+      for (const [id, threads] of set) {
+        const moved = threads.filter(
+          (t) => results[changes.findIndex((c) => c.thread === t)]?._tag === "Success",
+        );
+        if (moved.length) await changeParticipants(id, moved, set === removed);
+      }
     const failed = results.find((result) => result._tag === "Failure");
     if (failed) {
       toastManager.add({
@@ -129,13 +164,13 @@ const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
   ),
 );
 
-function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
+function ThreadGroupDialog({ request, close }: { request: GroupRequest; close: () => void }) {
   const gt = useGT();
   const groups = useAtomValue(
     request.kind === "add"
       ? environmentThreadShells.listedThreadGroupsAtom
       : EMPTY_THREAD_GROUPS_ATOM,
-  ).filter((group) => !activeChat(group.id));
+  );
   const memberCount = useAtomValue(
     request.kind === "rename"
       ? visibleGroupMemberCountAtom(request.group.id)
@@ -266,10 +301,22 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                       onClick={() => void apply(g)}
                       className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
                     >
-                      <ThreadGroupIcon
-                        icon={g.icon}
-                        className="size-4 shrink-0 text-muted-foreground"
-                      />
+                      {activeChat(g.id) ? (
+                        <>
+                          <MessagesSquareIcon
+                            aria-hidden
+                            className="size-4 shrink-0 text-info-foreground"
+                          />
+                          <span className="sr-only">
+                            <T>Group chat</T>
+                          </span>
+                        </>
+                      ) : (
+                        <ThreadGroupIcon
+                          icon={g.icon}
+                          className="size-4 shrink-0 text-muted-foreground"
+                        />
+                      )}
                       <span className="truncate" dir={textDirection(g.name)}>
                         {g.name}
                       </span>
@@ -296,6 +343,96 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             </Button>
           </DialogFooter>
         </form>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function ParticipantPicker({ group, close }: { group: ThreadGroup; close: () => void }) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState(false);
+  const chat = useChats((chats) => chats.find((c) => c.id === group.id && !c.ended));
+  const setGroups = useSetThreadGroups();
+  const hosts = useEnvironmentIdentities();
+  const threads = useAtomValue(visibleThreadsAtom);
+  const allowed = useEnvironmentsWithScope(threads, AuthOrchestrationOperateScope);
+  if (!chat) return null;
+  const rows = threads
+    .filter(
+      (t) =>
+        t.archivedAt === null &&
+        (t.group?.id === group.id ||
+          (!t.group &&
+            allowed.has(t.environmentId) &&
+            readEnvironmentThreadGroupsEnabled(t.environmentId))) &&
+        t.title.toLowerCase().includes(query.trim().toLowerCase()),
+    )
+    .toSorted((a, b) => Number(b.group?.id === group.id) - Number(a.group?.id === group.id));
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogPopup className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            <T>Manage participants</T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>New participants receive the conversation when mentioned.</T>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <Input
+            placeholder={gt`Search threads`}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <div className="mt-2 max-h-[50vh] overflow-y-auto">
+            {rows.slice(0, 100).map((thread) => {
+              const ref = scopeThreadRef(thread.environmentId, thread.id);
+              const joined = thread.group?.id === group.id;
+              return (
+                <div key={scopedThreadKey(ref)} className="flex items-center gap-2 py-1.5">
+                  <GroupMemberIcon threadRef={ref} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm">{thread.title}</div>
+                    <div className="truncate text-xs text-muted-foreground">
+                      {hosts.find((h) => h.environmentId === thread.environmentId)?.label}
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={joined ? "ghost" : "outline"}
+                    disabled={
+                      busy ||
+                      !allowed.has(thread.environmentId) ||
+                      (joined && (chat.members.length <= 2 || !!chat.pending.length))
+                    }
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await setGroups([{ thread, group: joined ? null : group }]);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {joined ? <T>Remove</T> : <T>Add</T>}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button disabled={busy} onClick={close}>
+            <T>Done</T>
+          </Button>
+        </DialogFooter>
       </DialogPopup>
     </Dialog>
   );
