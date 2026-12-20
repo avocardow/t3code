@@ -35,6 +35,7 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   EllipsisIcon,
+  MessagesSquareIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -430,7 +431,16 @@ export function SidebarThreadGroup(props: {
               : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
-        {isChat ? null : chevron}
+        {isChat ? (
+          <>
+            <MessagesSquareIcon aria-hidden className="size-4 shrink-0 text-info-foreground" />
+            <span className="sr-only">
+              <T>Group chat</T>
+            </span>
+          </>
+        ) : (
+          chevron
+        )}
         {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
         <SharedTooltipTrigger
           render={
