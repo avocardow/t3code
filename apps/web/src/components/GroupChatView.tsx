@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, Var, useGT } from "gt-react";
-import { FolderIcon, GitBranchIcon } from "lucide-react";
+
 import { useEffect, useId, useRef, useState } from "react";
 import { useTheme } from "~/hooks/useTheme";
 import { isElectron } from "../env";
@@ -44,7 +44,7 @@ import {
 import { ComposerCommandMenu, composerSuggestionOptionId } from "./chat/ComposerCommandMenu";
 import { ComposerCommandMenuLayer } from "./chat/ComposerCommandMenuLayer";
 import { ComposerPrimaryActions } from "./chat/ComposerPrimaryActions";
-import { ComposerSurface } from "./chat/ComposerSurface";
+import { composerMainSurfaceClassName, ComposerSurface } from "./chat/ComposerSurface";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { ThreadPanelToggle } from "./chat/PanelLayoutControls";
 import { ThreadMessageTimeline } from "./chat/ReadOnlyThreadTimeline";
@@ -61,7 +61,7 @@ import {
   type GroupFile,
 } from "./groupChatFiles";
 import { PopoverCreateHandle } from "./ui/popover";
-import { GroupChatDetails } from "./GroupChatDetails";
+import { GroupChatDetails, memberAccent } from "./GroupChatDetails";
 import { SidebarInset } from "./ui/sidebar";
 import { toastManager } from "./ui/toast";
 
@@ -144,7 +144,7 @@ export function GroupChatView({ chat }: { chat: Chat }) {
         composerOverlayElement={null}
       >
         <ExpandedImageDialogHost threadKey={chat.id} />
-        <Conversation key={chat.id} chat={chat} checkout={checkout} />
+        <Conversation key={chat.id} chat={chat} />
         <ThreadDetailsCard threadRef={ref} anchor={anchor} handle={handle} contentKey={chat.id}>
           {() => (
             <GroupChatDetails
@@ -158,8 +158,7 @@ export function GroupChatView({ chat }: { chat: Chat }) {
     </SidebarInset>
   );
 }
-type Checkout = { branch: string | null; worktreePath: string | null } | null;
-function Conversation({ chat, checkout }: { chat: Chat; checkout: Checkout }) {
+function Conversation({ chat }: { chat: Chat }) {
   const canOperate = useEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
   const urls = useGroupFileUrls(
     chat.messages.flatMap((m) => m.attachments?.map((a) => a.id) ?? []),
@@ -177,7 +176,13 @@ function Conversation({ chat, checkout }: { chat: Chat; checkout: Checkout }) {
             attachments: attachments.map((a) => ({ ...a, previewUrl: urls.get(a.id) })),
           }),
           role: author ? "assistant" : "user",
-          ...(author && { authorName: model ? author + " · " + model : author }),
+          ...(author && {
+            groupAuthor: {
+              name: author,
+              model,
+              accent: memberAccent(chat.members.findIndex((m) => m.handle === author)),
+            },
+          }),
           text,
           createdAt,
           updatedAt: createdAt,
@@ -217,22 +222,14 @@ function Conversation({ chat, checkout }: { chat: Chat; checkout: Checkout }) {
             <T>This group chat has ended.</T>
           </p>
         ) : (
-          canOperate && <Composer chat={chat} checkout={checkout} scrollToEnd={scrollToEnd} />
+          canOperate && <Composer chat={chat} scrollToEnd={scrollToEnd} />
         )
       }
     </ThreadMessageTimeline>
   );
 }
 
-function Composer({
-  chat,
-  checkout,
-  scrollToEnd,
-}: {
-  chat: Chat;
-  checkout: Checkout;
-  scrollToEnd: () => void;
-}) {
+function Composer({ chat, scrollToEnd }: { chat: Chat; scrollToEnd: () => void }) {
   const gt = useGT();
   const { resolvedTheme } = useTheme();
   const form = useRef<HTMLFormElement>(null);
@@ -379,114 +376,120 @@ function Composer({
     }
   }
   return (
-    <div className="chat-composer-lane pb-5 pt-2">
-      <ComposerSurface.Shell contextRow={!!checkout}>
+    <div className="chat-composer-lane pt-1.5 pb-4 sm:pt-2 sm:pb-5">
+      <ComposerSurface.Shell>
         <ComposerSurface.Host>
           <form
             ref={form}
             data-chat-composer-form="true"
-            className="relative px-3.5 pt-3 pb-2"
+            className={composerMainSurfaceClassName()}
             onSubmit={(event) => {
               event.preventDefault();
               send();
             }}
           >
-            <div ref={setAnchor} />
-            {selected && (
-              <ComposerCommandMenuLayer anchor={anchor}>
-                <ComposerCommandMenu
-                  listId={listId}
-                  composerFormRef={form}
-                  items={matches.map((member) => ({
-                    type: "thread",
-                    id: member.id,
-                    thread: { environmentId: chat.environmentId, threadId: member.id },
-                    label: member.handle,
-                    description: "",
-                  }))}
-                  resolvedTheme={resolvedTheme}
-                  isLoading={false}
-                  triggerKind={null}
-                  activeItemId={selected.id}
-                  onHighlightedItemChange={(id) =>
-                    setIndex(
-                      Math.max(
-                        0,
-                        matches.findIndex((m) => m.id === id),
-                      ),
-                    )
-                  }
-                  onSelect={(item) => insert(item.label)}
-                  onDismiss={() => setDismissed(true)}
-                />
-              </ComposerCommandMenuLayer>
-            )}
-            <ComposerAttachInput
-              ref={picker}
-              onPickFiles={(selectedFiles) => void pick(selectedFiles)}
-            />
-            {files.length > 0 && (
-              <div inert={busy}>
-                <ComposerQueuedAttachmentRow
-                  environmentId={chat.environmentId}
-                  attachments={files.map((file) => ({
-                    attachment: metadata(file),
-                    url: file.type === "image" ? file.previewUrl : null,
-                  }))}
-                  onRemove={(id) => setFiles(files.filter((f) => f.id !== id))}
-                  onOpen={() => {}}
-                />
-              </div>
-            )}
-            <TextFieldDictationCover speech={speech} inset="flush">
-              <ComposerPromptEditorTiptap
-                editorRef={input}
-                draftKey={chat.id}
-                value={text}
-                cursor={caret}
-                contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
-                skills={[]}
-                disabled={busy || speech.freezesEditor}
-                literalText
-                suggestionListId={listId}
-                activeSuggestionId={
-                  selected ? composerSuggestionOptionId(listId, selected.id) : undefined
-                }
-                ariaLabel={gt`Message ${{ title: chat.name }}`}
-                placeholder={gt`Message the group or @mention a thread`}
-                onPaste={(event) => {
-                  if (event.clipboardData.files.length) {
-                    event.preventDefault();
-                    void pick(Array.from(event.clipboardData.files));
-                  }
-                }}
-                onChange={(value, cursor) => {
-                  setText(value);
-                  setCaret(cursor);
-                  setDismissed(false);
-                  setIndex(0);
-                }}
-                onCommandKeyDown={(key, event) => {
-                  if (event.isComposing || event.shiftKey) return false;
-                  if (
-                    selected &&
-                    ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(key)
-                  ) {
-                    if (key === "Escape") setDismissed(true);
-                    else if (key === "Enter" || key === "Tab") insert(selected.handle);
-                    else
+            <div className="relative px-4 pt-3.5 pb-2 sm:pt-4">
+              <div ref={setAnchor} />
+              {selected && (
+                <ComposerCommandMenuLayer anchor={anchor}>
+                  <ComposerCommandMenu
+                    listId={listId}
+                    composerFormRef={form}
+                    items={matches.map((member) => ({
+                      type: "thread",
+                      id: member.id,
+                      thread: { environmentId: chat.environmentId, threadId: member.id },
+                      label: member.handle,
+                      description: "",
+                    }))}
+                    resolvedTheme={resolvedTheme}
+                    isLoading={false}
+                    triggerKind={null}
+                    activeItemId={selected.id}
+                    onHighlightedItemChange={(id) =>
                       setIndex(
-                        (index + (key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length,
-                      );
-                    return true;
-                  }
-                  if (key !== "Enter") return false;
-                  send();
-                  return true;
-                }}
+                        Math.max(
+                          0,
+                          matches.findIndex((m) => m.id === id),
+                        ),
+                      )
+                    }
+                    onSelect={(item) => insert(item.label)}
+                    onDismiss={() => setDismissed(true)}
+                  />
+                </ComposerCommandMenuLayer>
+              )}
+              <ComposerAttachInput
+                ref={picker}
+                onPickFiles={(selectedFiles) => void pick(selectedFiles)}
               />
-            </TextFieldDictationCover>
-            <div className="mt-2 flex items-center justify-end gap-2">
+              {files.length > 0 && (
+                <div inert={busy}>
+                  <ComposerQueuedAttachmentRow
+                    environmentId={chat.environmentId}
+                    attachments={files.map((file) => ({
+                      attachment: metadata(file),
+                      url: file.type === "image" ? file.previewUrl : null,
+                    }))}
+                    onRemove={(id) => setFiles(files.filter((f) => f.id !== id))}
+                    onOpen={() => {}}
+                  />
+                </div>
+              )}
+              <TextFieldDictationCover speech={speech} inset="flush">
+                <ComposerPromptEditorTiptap
+                  editorRef={input}
+                  draftKey={chat.id}
+                  value={text}
+                  cursor={caret}
+                  contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
+                  skills={[]}
+                  disabled={busy || speech.freezesEditor}
+                  literalText
+                  suggestionListId={listId}
+                  activeSuggestionId={
+                    selected ? composerSuggestionOptionId(listId, selected.id) : undefined
+                  }
+                  ariaLabel={gt`Message ${{ title: chat.name }}`}
+                  placeholder={gt`Message the group or @mention a thread`}
+                  onPaste={(event) => {
+                    if (event.clipboardData.files.length) {
+                      event.preventDefault();
+                      void pick(Array.from(event.clipboardData.files));
+                    }
+                  }}
+                  onChange={(value, cursor) => {
+                    setText(value);
+                    setCaret(cursor);
+                    setDismissed(false);
+                    setIndex(0);
+                  }}
+                  onCommandKeyDown={(key, event) => {
+                    if (event.isComposing || event.shiftKey) return false;
+                    if (
+                      selected &&
+                      ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(key)
+                    ) {
+                      if (key === "Escape") setDismissed(true);
+                      else if (key === "Enter" || key === "Tab") insert(selected.handle);
+                      else
+                        setIndex(
+                          (index + (key === "ArrowDown" ? 1 : -1) + matches.length) %
+                            matches.length,
+                        );
+                      return true;
+                    }
+                    if (key !== "Enter") return false;
+                    send();
+                    return true;
+                  }}
+                />
+              </TextFieldDictationCover>
+            </div>
+            <div
+              data-chat-composer-footer="true"
+              className="flex min-w-0 items-center justify-end gap-2 px-2 pb-2"
+            >
               <div className="mr-auto" inert={busy || voice.freezesEditor}>
                 <ComposerAttachButton onOpenPicker={() => picker.current?.click()} />
               </div>
@@ -509,18 +512,6 @@ function Composer({
             </div>
           </form>
         </ComposerSurface.Host>
-        {checkout && (
-          <ComposerSurface.ContextStrip className="text-xs">
-            <FolderIcon className="size-3.5 shrink-0" />
-            <span className="truncate">{checkout.worktreePath ?? gt`Local checkout`}</span>
-            {checkout.branch && (
-              <>
-                <GitBranchIcon className="ms-auto size-3.5 shrink-0" />
-                <span className="truncate">{checkout.branch}</span>
-              </>
-            )}
-          </ComposerSurface.ContextStrip>
-        )}
       </ComposerSurface.Shell>
     </div>
   );

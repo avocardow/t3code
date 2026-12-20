@@ -44,16 +44,35 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
+  const author = row.message.groupAuthor;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const emptyResponse = !row.message.streaming && text.trim().length === 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
 
   return (
-    <>
-      <div className="relative min-w-0 px-1 py-0.5">
-        {row.message.authorName ? (
-          <h3 className="mb-1 text-xs font-medium text-muted-foreground" dir="auto">
-            {row.message.authorName}
+    <div className={cn("relative min-w-0", !author && "px-1 py-0.5")}>
+      <div
+        className={cn(
+          author
+            ? [
+                "w-fit max-w-full rounded-2xl rounded-ss-md bg-(--speaker)/7 px-3 py-2.5 ring-1 ring-inset ring-(--speaker)/20 sm:px-4 sm:py-3 dark:bg-(--speaker)/10",
+                author.accent,
+              ]
+            : "contents",
+        )}
+      >
+        {author ? (
+          <h3 className="mb-1.5 flex items-center gap-2 text-xs font-semibold" dir="auto">
+            <span aria-hidden className="size-2 shrink-0 rounded-full bg-(--speaker)" />
+            <span className="min-w-0 wrap-anywhere">
+              {author.name}
+              {author.model && (
+                <span className="font-normal text-muted-foreground">
+                  {" · "}
+                  {author.model}
+                </span>
+              )}
+            </span>
           </h3>
         ) : (
           <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
@@ -123,17 +142,17 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             <AssistantStatusBadge status="interrupted" />
           </div>
         ) : null}
-        {row.showAssistantMeta ? (
-          <AssistantMessageMeta
-            className="mt-1.5"
-            projectedItem={row.projectedItem}
-            message={row.message}
-            showCopyButton={row.showAssistantCopyButton}
-            copyStreaming={row.assistantCopyStreaming}
-          />
-        ) : null}
       </div>
-    </>
+      {row.showAssistantMeta ? (
+        <AssistantMessageMeta
+          className="mt-1.5"
+          projectedItem={row.projectedItem}
+          message={row.message}
+          showCopyButton={row.showAssistantCopyButton}
+          copyStreaming={row.assistantCopyStreaming}
+        />
+      ) : null}
+    </div>
   );
 }
 

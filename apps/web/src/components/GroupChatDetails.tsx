@@ -47,6 +47,19 @@ import { type Chat, groupChatRoute, useChats } from "./groupChat";
 import { readGroupContext } from "./groupChatTransport";
 import { Select, SelectTrigger, SelectPopup, SelectItem } from "./ui/select";
 
+const accents = [
+  "[--speaker:var(--color-sky-500)]",
+  "[--speaker:var(--color-violet-500)]",
+  "[--speaker:var(--color-teal-500)]",
+  "[--speaker:var(--color-amber-500)]",
+  "[--speaker:var(--color-rose-500)]",
+  "[--speaker:var(--color-lime-500)]",
+];
+
+export function memberAccent(index: number) {
+  return accents[index % accents.length] ?? "[--speaker:var(--muted-foreground)]";
+}
+
 export function GroupChatDetails({
   chat,
   members,
@@ -94,6 +107,10 @@ export function GroupChatDetails({
           className="group/member"
           render={<Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} />}
         >
+          <span
+            aria-hidden
+            className={`size-2 shrink-0 rounded-full bg-(--speaker) ${memberAccent(index)}`}
+          />
           <span className="min-w-0 flex-1 truncate text-foreground" dir="auto">
             {handle}
           </span>
