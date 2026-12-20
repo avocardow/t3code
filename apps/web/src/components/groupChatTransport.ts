@@ -1,4 +1,9 @@
 import {
+  deriveLatestContextWindowSnapshot,
+  keptProviderTurns,
+  latestProviderTurnTokenUsage,
+} from "@t3tools/client-runtime/state/context-window";
+import {
   createEnvironmentRpcCommand,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -49,6 +54,29 @@ const projection = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "group-chat:read-turn",
   tag: ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
 });
+
+// A group can be opened before any of its individual timelines have been loaded.
+export async function readGroupContext({ environmentId, threadId }: ScopedThreadRef) {
+  const result = await runAtomCommand(appAtomRegistry, projection, {
+    environmentId,
+    input: {
+      threadId,
+      fields: ["providerThreads", "providerTurns", "runs", "attempts"],
+      acceptPrunedOffWindowMessages: true,
+    },
+  });
+  if (result._tag === "Failure") return null;
+  const snapshot = result.value;
+  const active = snapshot.providerThreads.find(
+    (t) => t.id === snapshot.thread.activeProviderThreadId,
+  );
+  if (!active) return null;
+  return deriveLatestContextWindowSnapshot(
+    [],
+    latestProviderTurnTokenUsage(keptProviderTurns(snapshot), snapshot, active),
+    active,
+  );
+}
 
 async function loadTurn({ environmentId, threadId }: ScopedThreadRef, messageId: MessageId) {
   const result = await runAtomCommand(appAtomRegistry, projection, {

@@ -1,6 +1,11 @@
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
-import { sendGroupTurn, cancelGroupTurn, readGroupTurn } from "./groupChatTransport";
+import {
+  sendGroupTurn,
+  cancelGroupTurn,
+  readGroupTurn,
+  readGroupContext,
+} from "./groupChatTransport";
 
 import * as runtime from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
@@ -25,6 +30,23 @@ const environmentId = EnvironmentId.make("env");
 const threadId = ThreadId.make("thread");
 const ref = { environmentId, threadId };
 const messageId = MessageId.make("group");
+
+it("reads a participant's current context without requesting its conversation", async () => {
+  const tokenUsage = { usedTokens: 250, maxTokens: 1000, updatedAt: "2026-12-20T08:00:00Z" };
+  snapshot.mockReturnValueOnce({
+    thread: { activeProviderThreadId: "active" },
+    providerThreads: [{ id: "active" }],
+    providerTurns: [
+      { providerThreadId: "active", tokenUsage },
+      { providerThreadId: "previous", tokenUsage: { ...tokenUsage, usedTokens: 999 } },
+    ],
+    runs: [],
+    attempts: [],
+  });
+  expect(await readGroupContext(ref)).toMatchObject({ usedTokens: 250, usedPercentage: 25 });
+  expect(snapshot.mock.lastCall?.[0].input.fields).not.toContain("messages");
+  expect(snapshot.mock.lastCall?.[0].input.fields).not.toContain("turnItems");
+});
 
 it("queues a separate turn even when the thread is busy", async () => {
   const attachment = {

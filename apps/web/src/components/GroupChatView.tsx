@@ -7,9 +7,9 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { T, Var, useGT } from "gt-react";
-import { FolderIcon, GitBranchIcon, MessagesSquareIcon } from "lucide-react";
+import { FolderIcon, GitBranchIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTheme } from "~/hooks/useTheme";
 import { isElectron } from "../env";
@@ -51,7 +51,7 @@ import { ThreadMessageTimeline } from "./chat/ReadOnlyThreadTimeline";
 import { ThreadDetailsCard } from "./chat/ThreadDetailsCard";
 import { createChatCanvasStore } from "./chat/canvasStore";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "./composerContextPresentation";
-import { mentionedMembers, type Chat, groupChatRoute, postMessage, useChats } from "./groupChat";
+import { mentionedMembers, type Chat, postMessage } from "./groupChat";
 import {
   prepareGroupFile,
   metadata,
@@ -61,7 +61,7 @@ import {
   type GroupFile,
 } from "./groupChatFiles";
 import { PopoverCreateHandle } from "./ui/popover";
-import { Select, SelectTrigger, SelectPopup, SelectItem } from "./ui/select";
+import { GroupChatDetails } from "./GroupChatDetails";
 import { SidebarInset } from "./ui/sidebar";
 import { toastManager } from "./ui/toast";
 
@@ -147,68 +147,17 @@ export function GroupChatView({ chat }: { chat: Chat }) {
         <Conversation key={chat.id} chat={chat} checkout={checkout} />
         <ThreadDetailsCard threadRef={ref} anchor={anchor} handle={handle} contentKey={chat.id}>
           {() => (
-            <div className="p-2">
-              <ChatSwitcher chat={chat} />
-              {chat.members.map((m, i) => (
-                <Link
-                  key={m.id}
-                  to="/$environmentId/$threadId"
-                  params={buildThreadRouteParams({ ...ref, threadId: m.id })}
-                  className="flex min-w-0 items-center gap-2 rounded-lg p-2 text-sm hover:bg-accent"
-                >
-                  <MessagesSquareIcon className="size-4 shrink-0" />
-                  <span className="min-w-0">
-                    <span className="block truncate">{m.handle}</span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {members[i]?.modelSelection.model}
-                    </span>
-                  </span>
-                </Link>
-              ))}
-            </div>
+            <GroupChatDetails
+              chat={chat}
+              members={members}
+              cwd={checkout?.worktreePath ?? project?.workspaceRoot ?? null}
+            />
           )}
         </ThreadDetailsCard>
       </ChatCanvas>
     </SidebarInset>
   );
 }
-function ChatSwitcher({ chat }: { chat: Chat }) {
-  const chats = useChats();
-  const navigate = useNavigate();
-  const gt = useGT();
-  return (
-    <>
-      <h1 className="sr-only">
-        <T>Group chat</T>
-      </h1>
-      <div className="[-webkit-app-region:no-drag] min-w-0 p-1">
-        <Select
-          value={chat.id}
-          onValueChange={(id) => {
-            if (id) void navigate(groupChatRoute(id));
-          }}
-        >
-          <SelectTrigger size="sm" aria-label={gt`Switch group chat`}>
-            <span className="truncate">{chat.name}</span>
-          </SelectTrigger>
-          <SelectPopup>
-            {chats.map((room) => (
-              <SelectItem key={room.id} value={room.id}>
-                <span className="truncate">{room.name}</span>
-                {room.ended && (
-                  <span className="text-muted-foreground">
-                    <T>Ended</T>
-                  </span>
-                )}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      </div>
-    </>
-  );
-}
-
 type Checkout = { branch: string | null; worktreePath: string | null } | null;
 function Conversation({ chat, checkout }: { chat: Chat; checkout: Checkout }) {
   const canOperate = useEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
