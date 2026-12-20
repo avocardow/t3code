@@ -11,15 +11,32 @@ export function groupStore(name: "chats" | "files") {
   const database = name === "chats" ? "t3code:group-chats" : "t3code:group-chat-files";
   return (mode: IDBTransactionMode, run: (store: IDBObjectStore) => void) =>
     new Promise<void>((resolve, reject) => {
-      const open = indexedDB.open(database, 1);
-      open.onupgradeneeded = () =>
-        open.result.createObjectStore(name, name === "chats" ? { keyPath: "id" } : undefined);
+      const open = indexedDB.open(database, name === "chats" ? 2 : 1);
+      open.onupgradeneeded = ({ oldVersion }) => {
+        const db = open.result;
+        if (name === "files") {
+          db.createObjectStore(name);
+          return;
+        }
+        db.createObjectStore("messages");
+        if (!oldVersion) {
+          db.createObjectStore(name, { keyPath: "id" });
+          return;
+        }
+        const store = open.transaction!.objectStore(name);
+        const cursor = store.openCursor();
+        cursor.onsuccess = () => {
+          if (!cursor.result) return;
+          writeChat(store, cursor.result.value, 0);
+          cursor.result.continue();
+        };
+      };
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
         const db = open.result;
         let tx: IDBTransaction | undefined;
         try {
-          tx = db.transaction(name, mode);
+          tx = db.transaction(name === "chats" ? [name, "messages"] : name, mode);
           tx.oncomplete = () => resolve();
           tx.onabort = () => reject(tx?.error);
           run(tx.objectStore(name));
@@ -34,6 +51,29 @@ export function groupStore(name: "chats" | "files") {
 }
 
 const transaction = groupStore("chats");
+
+type Header = Omit<Chat, "messages"> & { count: number };
+const range = (id: string, from = 0) => IDBKeyRange.bound([id, from], [id, Infinity]);
+
+// Transcript order is append-only. Bubble order is separate because replies can finish out of order.
+function writeChat(store: IDBObjectStore, { messages, ...header }: Chat, from: number) {
+  const rows = store.transaction.objectStore("messages");
+  for (let i = from; i < messages.length; i++) rows.add(messages[i], [header.id, i]);
+  store.put({ ...header, count: messages.length } satisfies Header);
+}
+
+function hydrate(store: IDBObjectStore, { count, ...header }: Header, done: (chat: Chat) => void) {
+  const cached = useChats.getState().find((c) => c.id === header.id)?.messages ?? [];
+  if (cached.length === count) return done({ ...header, messages: cached });
+  const prefix = cached.length < count ? cached : [];
+  const rows = store.transaction.objectStore("messages").getAll(range(header.id, prefix.length));
+  rows.onsuccess = () => done({ ...header, messages: prefix.concat(rows.result) });
+}
+
+function readChat(store: IDBObjectStore, id: string, done: (chat: Chat | undefined) => void) {
+  const read = store.get(id);
+  read.onsuccess = () => (read.result ? hydrate(store, read.result, done) : done(undefined));
+}
 
 function publish(id: string, chat: Chat | null) {
   const others = useChats.getState().filter((c) => c.id !== id);
@@ -55,7 +95,7 @@ async function initialize() {
         chat.read ??= chat.messages.length;
         const existing = store.getKey(chat.id);
         existing.onsuccess = () => {
-          if (existing.result === undefined) store.put(chat);
+          if (existing.result === undefined) writeChat(store, chat, 0);
         };
       }
     });
@@ -66,15 +106,18 @@ async function initialize() {
     channel.onmessage = ({ data }) => {
       if (typeof data !== "string") return;
       void transaction("readonly", (store) => {
-        const request = store.get(data);
-        request.onsuccess = () => publish(data, request.result ?? null);
+        readChat(store, data, (chat) => publish(data, chat ?? null));
       });
     };
   }
+  const chats: Chat[] = [];
   await transaction("readonly", (store) => {
     const request = store.getAll();
-    request.onsuccess = () => useChats.setState(request.result, true);
+    request.onsuccess = () => {
+      for (const header of request.result) hydrate(store, header, (chat) => chats.push(chat));
+    };
   });
+  useChats.setState(chats, true);
 }
 
 export function loadChats() {
@@ -96,12 +139,13 @@ export async function editChat(
     next = change(useChats.getState().find((c) => c.id === id));
   } else {
     await transaction("readwrite", (store) => {
-      const read = store.get(id);
-      read.onsuccess = () => {
-        next = change(read.result);
-        if (next === null) store.delete(id);
-        else if (next) store.put(next);
-      };
+      readChat(store, id, (current) => {
+        next = change(current);
+        if (next === null) {
+          store.delete(id);
+          store.transaction.objectStore("messages").delete(range(id));
+        } else if (next) writeChat(store, next, current?.messages.length ?? 0);
+      });
     });
   }
   if (next !== undefined) {

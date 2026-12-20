@@ -1,4 +1,4 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import {
   sendGroupTurn,
@@ -267,6 +267,7 @@ it("routes identical thread IDs to their own servers with server-local uploads",
   try {
     await registerChat(group, threads);
     await postMessage(group.id, "@Windows hello");
+    const first = activeChat(group.id)!.pending[0]!;
     expect(hasGroupTurn(ref)).toBe(false);
     expect(hasGroupTurn({ environmentId: remote, threadId })).toBe(true);
     const uploads = new Map(
@@ -285,6 +286,10 @@ it("routes identical thread IDs to their own servers with server-local uploads",
     );
     dispatch.mockClear();
     await postMessage(group.id, "@Mac @Windows review", { uploads });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls[0]?.[0].environmentId).toBe(environmentId);
+    snapshot.mockReturnValueOnce({ runs: [], messages: [], turnItems: [] });
+    await stopChat(group.id, { messageId: first.messageId });
     expect(dispatch).toHaveBeenCalledTimes(2);
     for (const [host, attachments] of uploads)
       expect(dispatch).toHaveBeenCalledWith({
@@ -298,6 +303,8 @@ it("routes identical thread IDs to their own servers with server-local uploads",
     expect(activeChat(group.id)?.pending).toEqual(windows);
     expect(hasGroupTurn(ref)).toBe(false);
     expect(hasGroupTurn({ environmentId: remote, threadId })).toBe(true);
+    snapshot.mockReturnValueOnce({ runs: [], messages: [], turnItems: [] });
+    await stopChat(group.id);
     permission.mockImplementation((host) => host !== remote);
     const failed = new Promise<void>((resolve) => {
       const unsubscribe = useChats.subscribe((chats) => {
@@ -329,5 +336,46 @@ it("routes identical thread IDs to their own servers with server-local uploads",
     useChats.setState(previous, true);
     read.mockRestore();
     permission.mockRestore();
+  }
+});
+
+it("sends only unseen context to a continuing session and restores the full transcript after handoff", async () => {
+  const { groupHistory, useChats } = await import("./groupChat");
+  const { makeThreadFixture } = await import("../test-fixtures");
+  const previous = useChats.getState();
+  const providerThreadId = ProviderThreadId.make("original");
+  const read = vi.spyOn(await import("../state/entities"), "readThreadShell");
+  try {
+    const messages = [
+      { author: "", text: "Already seen" },
+      { author: "Other", text: "New while working" },
+      { author: "Writer", text: "Own answer", providerThreadId },
+      { author: "", text: "Final note" },
+    ];
+    useChats.setState(
+      [
+        {
+          id: "room",
+          name: "Team",
+          environmentId,
+          ended: true,
+          pending: [],
+          messages,
+          members: [
+            { id: threadId, handle: "Writer", environmentId, providerThreadId, through: 1 },
+          ],
+        },
+      ],
+      true,
+    );
+    read.mockReturnValue(makeThreadFixture({ activeProviderThreadId: providerThreadId }));
+    expect((await groupHistory(ref))[0]?.messages).toEqual([messages[1], messages[3]]);
+    read.mockReturnValue(
+      makeThreadFixture({ activeProviderThreadId: ProviderThreadId.make("new") }),
+    );
+    expect((await groupHistory(ref))[0]?.messages).toEqual(messages);
+  } finally {
+    read.mockRestore();
+    useChats.setState(previous, true);
   }
 });
