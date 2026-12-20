@@ -1,3 +1,4 @@
+import { GroupMemberIdentity } from "../GroupMemberIdentity";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -63,16 +64,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       >
         {author ? (
           <h3 className="mb-1.5 flex items-center gap-2 text-xs font-semibold" dir="auto">
-            <span aria-hidden className="size-2 shrink-0 rounded-full bg-(--speaker)" />
-            <span className="min-w-0 wrap-anywhere">
-              {author.name}
-              {author.model && (
-                <span className="font-normal text-muted-foreground">
-                  {" · "}
-                  {author.model}
-                </span>
-              )}
-            </span>
+            <GroupMemberIdentity threadRef={author.threadRef} handle={author.name} />
+            {author.model && (
+              <span className="min-w-0 truncate font-normal text-muted-foreground">
+                {"· "}
+                {author.model}
+              </span>
+            )}
           </h3>
         ) : (
           <MessageAuthorHeading>T3 Code</MessageAuthorHeading>

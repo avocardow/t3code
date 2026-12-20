@@ -35,6 +35,7 @@ import {
 } from "../state/entities";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { GroupMemberIdentity } from "./GroupMemberIdentity";
 import { ProviderModelPicker } from "./chat/ProviderModelPicker";
 import { cancelHeldComposerSend } from "./chat/preparingComposerImages";
 import { useApplyThreadModelPick } from "./chat/useApplyThreadModelPick";
@@ -107,13 +108,7 @@ export function GroupChatDetails({
           className="group/member"
           render={<Link to="/$environmentId/$threadId" params={buildThreadRouteParams(ref)} />}
         >
-          <span
-            aria-hidden
-            className={`size-2 shrink-0 rounded-full bg-(--speaker) ${memberAccent(index)}`}
-          />
-          <span className="min-w-0 flex-1 truncate text-foreground" dir="auto">
-            {handle}
-          </span>
+          <GroupMemberIdentity threadRef={ref} handle={handle} compact />
           <ArrowUpRightIcon className="size-3.5 text-muted-foreground opacity-0 group-hover/member:opacity-100 group-focus-visible/member:opacity-100" />
         </ThreadDetailsControl>
         {member &&

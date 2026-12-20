@@ -165,6 +165,8 @@ function Conversation({ chat }: { chat: Chat }) {
   );
   const entries = chat.messages.map(
     ({ author, text, model, attachments, createdAt = "" }, index): TimelineEntry => {
+      const indexOfMember = author ? chat.members.findIndex((m) => m.handle === author) : -1;
+      const member = chat.members[indexOfMember];
       const id = MessageId.make(chat.id + "-" + index);
       return {
         id,
@@ -180,7 +182,8 @@ function Conversation({ chat }: { chat: Chat }) {
             groupAuthor: {
               name: author,
               model,
-              accent: memberAccent(chat.members.findIndex((m) => m.handle === author)),
+              accent: memberAccent(indexOfMember),
+              threadRef: member ? scopeThreadRef(chat.environmentId, member.id) : null,
             },
           }),
           text,

@@ -15,6 +15,7 @@ import type {
   RuntimeMode,
   OrchestrationV2LinkedSender,
   ScheduledTaskId,
+  ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import type {
@@ -73,7 +74,12 @@ export function isVideoAttachment(attachment: ChatFileAttachment): boolean {
 }
 
 export interface ChatMessage {
-  readonly groupAuthor?: { name: string; model: string | undefined; accent: string };
+  readonly groupAuthor?: {
+    threadRef: ScopedThreadRef | null;
+    name: string;
+    model: string | undefined;
+    accent: string;
+  };
   readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
   readonly id: MessageId;
   readonly role: "user" | "assistant" | "system";
