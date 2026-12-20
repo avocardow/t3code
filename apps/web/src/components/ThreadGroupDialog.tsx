@@ -30,6 +30,7 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
+import { activeChat, renameChat } from "./groupChat";
 import { ThreadGroupIcon } from "./ProjectFavicon";
 
 // The full Lucide set loads only when a group is edited.
@@ -77,7 +78,9 @@ export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null
     return null;
   return appAtomRegistry
     .get(environmentThreadShells.listedThreadGroupsAtom)
-    .filter((group) => threads.some((thread) => thread.group?.id !== group.id));
+    .filter(
+      (group) => !activeChat(group.id) && threads.some((thread) => thread.group?.id !== group.id),
+    );
 }
 
 /**
@@ -132,7 +135,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     request.kind === "add"
       ? environmentThreadShells.listedThreadGroupsAtom
       : EMPTY_THREAD_GROUPS_ATOM,
-  );
+  ).filter((group) => !activeChat(group.id));
   const memberCount = useAtomValue(
     request.kind === "rename"
       ? visibleGroupMemberCountAtom(request.group.id)
@@ -172,6 +175,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
         : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
     const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
     if (failed.length === 0) {
+      if (request.kind === "rename" && target) renameChat(target);
       close();
       return;
     }

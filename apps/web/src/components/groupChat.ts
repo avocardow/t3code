@@ -13,8 +13,13 @@ import { environmentThreadShells } from "../state/threads";
 import { cancelGroupTurn, readGroupTurn, sendGroupTurn } from "./groupChatTransport";
 import { toastManager } from "./ui/toast";
 
-type Member = { id: ThreadId; name: string; handle: string; received?: boolean };
-type Delivery = ScopedThreadRef & { messageId: MessageId; name: string; remaining: number };
+type Member = { id: ThreadId; handle: string; received?: boolean; through?: number };
+type Delivery = ScopedThreadRef & {
+  messageId: MessageId;
+  name: string;
+  remaining: number;
+  through: number;
+};
 type Chat = {
   id: string;
   name: string;
@@ -41,6 +46,15 @@ export function useOpenChat() {
   const id = useSelection((s) => s.id);
   return useChats((chats) => chats.find((chat) => chat.id === id));
 }
+export function activeChat(id: string) {
+  return useChats.getState().find((chat) => chat.id === id && !chat.ended);
+}
+
+export function renameChat(group: ThreadGroup) {
+  const chat = activeChat(group.id);
+  if (chat) save({ ...chat, name: group.name });
+}
+
 export function useIsChat(id: string) {
   return useChats((chats) => chats.some((chat) => chat.id === id && !chat.ended));
 }
@@ -56,7 +70,12 @@ export function clearGroupChatsEnvironment(environmentId: Chat["environmentId"])
 
 function save(chat: Chat) {
   const chats = [chat, ...load().filter((item) => item.id !== chat.id)];
-  localStorage.setItem(key, JSON.stringify(chats));
+  try {
+    localStorage.setItem(key, JSON.stringify(chats));
+  } catch (error) {
+    void reportFailure();
+    throw error;
+  }
   useChats.setState(chats, true);
 }
 
@@ -70,7 +89,7 @@ export function registerChat(
     let handle = name;
     for (let n = 2; handles.has(handle); n++) handle = name + " (" + n + ")";
     handles.add(handle);
-    return { id, name, handle };
+    return { id, handle };
   });
   save({
     id: group.id,
@@ -84,8 +103,11 @@ export function registerChat(
   openChat(group.id);
 }
 
-function transcript(chat: Chat) {
-  return chat.messages.map(({ author, text }) => (author || "Human") + ": " + text).join("\n\n");
+function transcript(chat: Chat, from = 0) {
+  return chat.messages
+    .slice(from)
+    .map(({ author, text }) => (author || "Human") + ": " + text)
+    .join("\n\n");
 }
 
 export function groupHistory(ref: ScopedThreadRef) {
@@ -163,6 +185,7 @@ function append(chat: Chat, text: string, sender?: Delivery) {
   const targets = mentionedMembers(chat.members, text).filter(
     (m) => canOperate && m.id !== sender?.threadId,
   );
+  // Split one allowance across all reply branches so a conversation cannot grow exponentially.
   const budget = sender?.remaining ?? targets.length + 8;
   const recipients = targets.slice(0, budget);
   const turns = recipients.map((m, index) => ({
@@ -170,6 +193,7 @@ function append(chat: Chat, text: string, sender?: Delivery) {
     threadId: m.id,
     name: m.handle,
     messageId: newMessageId(),
+    through: messages.length,
     remaining: Math.floor((budget - index - 1) / recipients.length),
   }));
   const next = { ...chat, messages, pending: [...chat.pending, ...turns] };
@@ -184,7 +208,7 @@ function append(chat: Chat, text: string, sender?: Delivery) {
       "Only your final reply is shared. Keep private messages private. To invite a reply, mention a participant by exact name: " +
         chat.members.map((m) => "@" + m.handle).join(", ") +
         ". Otherwise omit mentions. Do not send messages through tools.",
-      transcript(next),
+      transcript(next, chat.members.find((m) => m.id === turn.threadId)?.through),
     ].join("\n\n");
     void sendGroupTurn(turn, prompt, turn.messageId)
       .then(() => {
@@ -204,8 +228,11 @@ function finish(id: string, turn: Delivery, text: string) {
   const chat = load().find((item) => item.id === id);
   if (!chat?.pending.some((p) => p.messageId === turn.messageId)) return;
   chat.pending = chat.pending.filter((p) => p.messageId !== turn.messageId);
-  if (text) append(chat, text, turn);
-  else {
+  if (text) {
+    const member = chat.members.find((m) => m.id === turn.threadId);
+    if (member) member.through = Math.max(member.through ?? 0, turn.through);
+    append(chat, text, turn);
+  } else {
     save(chat);
     void reportFailure();
   }

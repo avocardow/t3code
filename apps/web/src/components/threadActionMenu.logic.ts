@@ -218,7 +218,6 @@ export function buildGroupMenuItems(
   const { grouped, groups, selection } = state;
   const lock = state.disabled ? { disabled: true } : {};
   if (
-    !grouped &&
     selection &&
     selection.length >= 2 &&
     selection.every((thread) => thread.environmentId === selection[0]!.environmentId)
@@ -232,6 +231,9 @@ export function buildGroupMenuItems(
         children: [
           { id: "group", label: resolve(msg("Add to group")), ...lock },
           { id: "create-group-chat", label: resolve(msg("Create group chat")), ...lock },
+          ...(grouped
+            ? [{ id: "ungroup" as const, label: resolve(msg("Remove from group")), ...lock }]
+            : []),
         ],
       },
     ];
