@@ -1,7 +1,13 @@
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import type { MessageId, ScopedThreadRef, ThreadGroup, ThreadId } from "@t3tools/contracts";
+import type {
+  ChatAttachment,
+  MessageId,
+  ScopedThreadRef,
+  ThreadGroup,
+  ThreadId,
+} from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 import { create } from "zustand";
@@ -11,6 +17,7 @@ import { readThreadShell } from "../state/entities";
 import { readEnvironmentScope } from "../state/session";
 import { environmentThreadShells } from "../state/threads";
 import { cancelGroupTurn, readGroupTurn, sendGroupTurn } from "./groupChatTransport";
+import { deleteGroupFiles } from "./groupChatFiles";
 import { toastManager } from "./ui/toast";
 
 type Member = { id: ThreadId; handle: string; received?: boolean; through?: number };
@@ -26,7 +33,13 @@ export type Chat = {
   environmentId: ScopedThreadRef["environmentId"];
   ended: boolean;
   members: Member[];
-  messages: { author: string; text: string; createdAt?: string }[];
+  messages: {
+    author: string;
+    text: string;
+    createdAt?: string;
+    model?: string;
+    attachments?: readonly ChatAttachment[];
+  }[];
   pending: Delivery[];
 };
 
@@ -62,6 +75,11 @@ export function clearGroupChatsEnvironment(environmentId: Chat["environmentId"])
   if (remaining.length === chats.length) return;
   if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining));
   else localStorage.removeItem(key);
+  deleteGroupFiles(
+    chats
+      .filter((c) => c.environmentId === environmentId)
+      .flatMap((c) => c.messages.flatMap((m) => m.attachments?.map((a) => a.id) ?? [])),
+  );
   useChats.setState(remaining, true);
 }
 
@@ -102,7 +120,12 @@ export function registerChat(
 function transcript(chat: Chat, from = 0) {
   return chat.messages
     .slice(from)
-    .map(({ author, text }) => (author || "Human") + ": " + text)
+    .map(
+      ({ author, text, attachments }) =>
+        (author || "Human") +
+        ": " +
+        [text, ...(attachments ?? []).map((a) => "[" + a.name + "]")].filter(Boolean).join(" "),
+    )
     .join("\n\n");
 }
 
@@ -172,11 +195,34 @@ export function mentionedMembers(members: readonly Member[], text: string) {
   return [...recipients];
 }
 
-function append(chat: Chat, text: string, sender?: Delivery) {
+type GroupFiles = {
+  attachments?: readonly ChatAttachment[];
+  uploads?: readonly ChatAttachment[];
+};
+
+function append(
+  chat: Chat,
+  text: string,
+  {
+    sender,
+    model,
+    attachments = [],
+    uploads = [],
+  }: GroupFiles & { sender?: Delivery; model?: string | undefined },
+) {
   const canOperate = readEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
   if (!canOperate && !sender) return;
   const author = sender?.name ?? "";
-  const messages = [...chat.messages, { author, text, createdAt: new Date().toISOString() }];
+  const messages = [
+    ...chat.messages,
+    {
+      author,
+      text,
+      ...(model && { model }),
+      ...(attachments.length && { attachments }),
+      createdAt: new Date().toISOString(),
+    },
+  ];
   const targets = mentionedMembers(chat.members, text).filter(
     (m) => canOperate && m.id !== sender?.threadId,
   );
@@ -193,40 +239,45 @@ function append(chat: Chat, text: string, sender?: Delivery) {
   }));
   const next = { ...chat, messages, pending: [...chat.pending, ...turns] };
   save(next);
-  for (const turn of turns) {
-    if (readThreadShell(turn)?.group?.id !== chat.id) {
-      finish(chat.id, turn, "");
-      continue;
-    }
-    const prompt = [
-      "Group chat: " + chat.name + ". You are @" + turn.name + ".",
-      "Only your final reply is shared. Keep private messages private. To invite a reply, mention a participant by exact name: " +
-        chat.members.map((m) => "@" + m.handle).join(", ") +
-        ". Otherwise omit mentions. Do not send messages through tools.",
-      transcript(next, chat.members.find((m) => m.id === turn.threadId)?.through),
-    ].join("\n\n");
-    void sendGroupTurn(turn, prompt, turn.messageId)
-      .then(() => {
+  return Promise.all(
+    turns.map(async (turn) => {
+      if (readThreadShell(turn)?.group?.id !== chat.id) {
+        finish(chat.id, turn, "");
+        return;
+      }
+      const prompt = [
+        "Group chat: " + chat.name + ". You are @" + turn.name + ".",
+        "Only your final reply is shared. Keep private messages private. To invite a reply, mention a participant by exact name: " +
+          chat.members.map((m) => "@" + m.handle).join(", ") +
+          ". Otherwise omit mentions. Do not send messages through tools.",
+        transcript(next, chat.members.find((m) => m.id === turn.threadId)?.through),
+      ].join("\n\n");
+      try {
+        await sendGroupTurn(turn, prompt, turn.messageId, uploads);
         if (useChats.getState().find((c) => c.id === chat.id)?.ended)
-          return cancelGroupTurn(turn, turn.messageId);
-      })
-      .catch(() => finish(chat.id, turn, ""));
-  }
+          await cancelGroupTurn(turn, turn.messageId);
+      } catch {
+        finish(chat.id, turn, "");
+      }
+    }),
+  );
 }
 
-export function postMessage(id: string, text: string) {
+export function postMessage(id: string, text: string, files: GroupFiles = {}) {
   const chat = load().find((item) => item.id === id);
-  if (chat && !chat.ended && text.trim()) append(chat, text.trim());
+  if (chat && !chat.ended && (text.trim() || files.attachments?.length))
+    return append(chat, text.trim(), files);
+  return undefined;
 }
 
-function finish(id: string, turn: Delivery, text: string) {
+function finish(id: string, turn: Delivery, text: string, model?: string) {
   const chat = load().find((item) => item.id === id);
   if (!chat?.pending.some((p) => p.messageId === turn.messageId)) return;
   chat.pending = chat.pending.filter((p) => p.messageId !== turn.messageId);
   if (text) {
     const member = chat.members.find((m) => m.id === turn.threadId);
     if (member) member.through = Math.max(member.through ?? 0, turn.through);
-    append(chat, text, turn);
+    void append(chat, text, { sender: turn, model });
   } else {
     save(chat);
     void reportFailure();
@@ -249,7 +300,7 @@ export function useGroupChatRouting() {
             const result = await readGroupTurn(turn, turn.messageId);
             if (result.status === "pending") return;
             const publish = () =>
-              finish(chat.id, turn, result.status === "done" ? result.text : "");
+              finish(chat.id, turn, result.status === "done" ? result.text : "", result.model);
             if (navigator.locks) await navigator.locks.request(key, publish);
             else publish();
           };

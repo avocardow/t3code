@@ -68,6 +68,7 @@ interface ChatHeaderProps {
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
+  onEditGroup?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
 
@@ -93,6 +94,7 @@ export const ChatHeader = memo(function ChatHeader({
   rightPanelOpen,
   onNewThreadInProject,
   onOpenProjectSettings,
+  onEditGroup,
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
@@ -397,15 +399,19 @@ export const ChatHeader = memo(function ChatHeader({
               onFocus={(event) => event.currentTarget.select()}
               onKeyDown={handleRenameKeyDown}
             />
-          ) : isServerThread ? (
+          ) : isServerThread || onEditGroup ? (
             <SharedTooltipTrigger
               render={
                 <button
                   ref={titleButtonRef}
                   type="button"
-                  aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
-                  aria-haspopup="menu"
-                  onClick={openMenuFromTitle}
+                  aria-label={
+                    onEditGroup
+                      ? gt`Edit group`
+                      : gt`Thread actions for ${{ title: activeThreadTitle }}`
+                  }
+                  aria-haspopup={onEditGroup ? "dialog" : "menu"}
+                  onClick={onEditGroup ?? openMenuFromTitle}
                   onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
                   className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />

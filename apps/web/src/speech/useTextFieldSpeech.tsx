@@ -76,16 +76,18 @@ export type TextFieldSpeech = ReturnType<typeof useTextFieldSpeech>;
 
 export function TextFieldSpeechControls({
   speech,
+  size = "compact",
   disabled = false,
 }: {
   speech: TextFieldSpeech;
+  size?: "default" | "compact";
   disabled?: boolean;
 }) {
   return (
     <>
       {speech.available || speech.state.phase !== "idle" ? (
         <ComposerSpeechControls
-          size="compact"
+          size={size}
           state={speech.state}
           shortcutLabel={speech.shortcutLabel}
           disabled={disabled}

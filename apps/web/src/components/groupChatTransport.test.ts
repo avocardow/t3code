@@ -27,7 +27,14 @@ const ref = { environmentId, threadId };
 const messageId = MessageId.make("group");
 
 it("queues a separate turn even when the thread is busy", async () => {
-  await sendGroupTurn(ref, "question", messageId);
+  const attachment = {
+    type: "file",
+    name: "notes.txt",
+    mimeType: "text/plain",
+    id: "upload-id",
+    sizeBytes: 5,
+  } as const;
+  await sendGroupTurn(ref, "question", messageId, [attachment]);
   expect(dispatch).toHaveBeenCalledWith({
     environmentId,
     input: expect.objectContaining({
@@ -35,6 +42,7 @@ it("queues a separate turn even when the thread is busy", async () => {
       threadId,
       messageId,
       text: "question",
+      attachments: [attachment],
       dispatchMode: { type: "queue_after_active" },
       explicitQueue: true,
     }),
@@ -44,6 +52,7 @@ it("queues a separate turn even when the thread is busy", async () => {
 const run = {
   threadId,
   id: "group-run",
+  modelSelection: { model: "writing-model" },
   userMessageId: messageId,
   status: "completed",
   providerThreadId: "root",
@@ -71,7 +80,11 @@ it("returns only the completed root reply for this prompt", async () => {
       { ...answer, runId: "other", text: "private" },
     ],
   });
-  expect(await readGroupTurn(ref, messageId)).toEqual({ status: "done", text: "answer" });
+  expect(await readGroupTurn(ref, messageId)).toEqual({
+    status: "done",
+    text: "answer",
+    model: "writing-model",
+  });
 });
 it("withholds a reply after a private steer on the same run", async () => {
   snapshot.mockReturnValueOnce({

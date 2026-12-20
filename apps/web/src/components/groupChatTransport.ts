@@ -6,6 +6,7 @@ import {
 import {
   ORCHESTRATION_V2_WS_METHODS,
   CommandId,
+  type ChatAttachment,
   type MessageId,
   type OrchestrationV2Command,
   type ScopedThreadRef,
@@ -24,14 +25,19 @@ async function dispatch({ environmentId }: ScopedThreadRef, input: Orchestration
   if (result._tag === "Failure") throw squashAtomCommandFailure(result);
 }
 
-export async function sendGroupTurn(ref: ScopedThreadRef, text: string, messageId: MessageId) {
+export async function sendGroupTurn(
+  ref: ScopedThreadRef,
+  text: string,
+  messageId: MessageId,
+  attachments: readonly ChatAttachment[] = [],
+) {
   await dispatch(ref, {
     type: "message.dispatch",
     commandId: CommandId.make(randomUUID()),
     threadId: ref.threadId,
     messageId,
     text,
-    attachments: [],
+    attachments,
     createdBy: "user",
     creationSource: "web",
     explicitQueue: true,
@@ -67,7 +73,7 @@ async function loadTurn({ environmentId, threadId }: ScopedThreadRef, messageId:
 export async function readGroupTurn(
   ref: ScopedThreadRef,
   messageId: MessageId,
-): Promise<{ status: "pending" | "failed" | "done"; text: string }> {
+): Promise<{ status: "pending" | "failed" | "done"; text: string; model?: string }> {
   const turn = await loadTurn(ref, messageId);
   const failed = { status: "failed", text: "" } as const;
   if (turn?.steered) return failed;
@@ -98,7 +104,7 @@ export async function readGroupTurn(
           !m.streaming,
       )?.text
     : answer.text;
-  return text?.trim() ? { status: "done", text } : failed;
+  return text?.trim() ? { status: "done", text, model: run.modelSelection?.model } : failed;
 }
 
 const pending = new Set(["preparing", "queued", "starting", "running", "waiting"]);
