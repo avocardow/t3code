@@ -129,6 +129,9 @@ it("consumes whole names and routes each mention only once", async () => {
 it("includes the full ended chat on each participant's next request, even for a silent member", async () => {
   const { registerChat, postMessage, endChat, groupHistory, acknowledgeHistory, withGroupHistory } =
     await import("./groupChat");
+  const permission = vi
+    .spyOn(await import("../state/session"), "readEnvironmentScope")
+    .mockReturnValue(true);
   const store = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => store.get(k),
@@ -152,6 +155,7 @@ it("includes the full ended chat on each participant's next request, even for a 
       "Human: Start\n\nHuman: Finish",
     );
   } finally {
+    permission.mockRestore();
     vi.unstubAllGlobals();
   }
 });

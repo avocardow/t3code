@@ -902,6 +902,12 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
         clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
       }).pipe(
         Effect.andThen(
+          Effect.promise(async () => {
+            const { clearGroupChatsEnvironment } = await import("../components/groupChat");
+            clearGroupChatsEnvironment(environmentId);
+          }),
+        ),
+        Effect.andThen(
           Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
         ),
       );

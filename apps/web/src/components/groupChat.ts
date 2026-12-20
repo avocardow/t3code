@@ -1,5 +1,6 @@
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import type { MessageId, ScopedThreadRef, ThreadGroup, ThreadId } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
@@ -7,6 +8,7 @@ import { create } from "zustand";
 import { newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell } from "../state/entities";
+import { readEnvironmentScope } from "../state/session";
 import { environmentThreadShells } from "../state/threads";
 import { cancelGroupTurn, readGroupTurn, sendGroupTurn } from "./groupChatTransport";
 import { toastManager } from "./ui/toast";
@@ -41,6 +43,15 @@ export function useOpenChat() {
 }
 export function useIsChat(id: string) {
   return useChats((chats) => chats.some((chat) => chat.id === id && !chat.ended));
+}
+
+export function clearGroupChatsEnvironment(environmentId: Chat["environmentId"]) {
+  const chats = load();
+  const remaining = chats.filter((chat) => chat.environmentId !== environmentId);
+  if (remaining.length === chats.length) return;
+  if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining));
+  else localStorage.removeItem(key);
+  useChats.setState(remaining, true);
 }
 
 function save(chat: Chat) {
@@ -145,9 +156,13 @@ export function mentionedMembers(members: readonly Member[], text: string) {
 }
 
 function append(chat: Chat, text: string, sender?: Delivery) {
+  const canOperate = readEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
+  if (!canOperate && !sender) return;
   const author = sender?.name ?? "";
   const messages = [...chat.messages, { author, text }];
-  const targets = mentionedMembers(chat.members, text).filter((m) => m.id !== sender?.threadId);
+  const targets = mentionedMembers(chat.members, text).filter(
+    (m) => canOperate && m.id !== sender?.threadId,
+  );
   const budget = sender?.remaining ?? targets.length + 8;
   const recipients = targets.slice(0, budget);
   const turns = recipients.map((m, index) => ({
