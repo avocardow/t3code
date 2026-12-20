@@ -51,7 +51,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
-        <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        {row.message.authorName ? (
+          <h3 className="mb-1 text-xs font-medium text-muted-foreground" dir="auto">
+            {row.message.authorName}
+          </h3>
+        ) : (
+          <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        )}
         <div
           data-thread-find-text="true"
           ref={readAloudHighlightRoot(readAloudId)}

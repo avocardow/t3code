@@ -31,7 +31,7 @@ export interface PanelLayoutControlsProps {
   terminalShortcutLabel: string | null;
   threadPanelOpen: boolean;
   threadPanelPresentation: ThreadPanelPresentation;
-  threadPanelPopoverHandle?: ReturnType<typeof PopoverCreateHandle>;
+  threadPanelPopoverHandle?: ReturnType<typeof PopoverCreateHandle> | undefined;
   threadPanelShortcutLabel: string | null;
   rightPanelAvailable: boolean;
   rightPanelOpen: boolean;
@@ -64,42 +64,20 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
   const closeFromPanelByPointer = useRef(false);
-  const threadPanelToggle = (
-    <Toggle
-      className="relative shrink-0 [-webkit-app-region:no-drag]"
-      pressed={threadPanelOpen}
-      onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
-      aria-label={gt`Toggle thread details panel`}
-      variant="ghost"
-      size="sm"
-    >
-      <SquareMenuIcon className="size-4" />
-    </Toggle>
-  );
-  const threadPanelControl = (
-    <SharedTooltipTrigger
-      render={<span className="flex shrink-0" data-thread-panel-toggle />}
-      label={
-        threadPanelShortcutLabel
-          ? gt`Toggle thread details (${{ shortcut: threadPanelShortcutLabel }})`
-          : gt`Toggle thread details`
-      }
-      side="bottom"
-    >
-      {threadPanelPresentation === "popover" ? (
-        <PopoverTrigger handle={threadPanelPopoverHandle} render={threadPanelToggle} />
-      ) : (
-        threadPanelToggle
-      )}
-    </SharedTooltipTrigger>
-  );
-
   return (
     <div
       className="flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
       data-panel-layout-controls
     >
-      {showThreadPanelControl ? threadPanelControl : null}
+      {showThreadPanelControl ? (
+        <ThreadPanelToggle
+          threadPanelOpen={threadPanelOpen}
+          threadPanelPresentation={threadPanelPresentation}
+          threadPanelPopoverHandle={threadPanelPopoverHandle}
+          threadPanelShortcutLabel={threadPanelShortcutLabel}
+          onToggleThreadPanel={onToggleThreadPanel}
+        />
+      ) : null}
       {showTerminalControl ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}
@@ -289,5 +267,51 @@ export function WorkspaceTitlebarControls(props: {
       ) : null}
       <div className="pointer-events-auto flex h-full items-center">{props.children}</div>
     </div>
+  );
+}
+
+export function ThreadPanelToggle({
+  threadPanelOpen,
+  threadPanelPresentation,
+  threadPanelPopoverHandle,
+  threadPanelShortcutLabel,
+  onToggleThreadPanel,
+}: Pick<
+  PanelLayoutControlsProps,
+  | "threadPanelOpen"
+  | "threadPanelPresentation"
+  | "threadPanelPopoverHandle"
+  | "threadPanelShortcutLabel"
+  | "onToggleThreadPanel"
+>) {
+  const gt = useGT();
+  const threadPanelToggle = (
+    <Toggle
+      className="relative shrink-0 [-webkit-app-region:no-drag]"
+      pressed={threadPanelOpen}
+      onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
+      aria-label={gt`Toggle thread details panel`}
+      variant="ghost"
+      size="sm"
+    >
+      <SquareMenuIcon className="size-4" />
+    </Toggle>
+  );
+  return (
+    <SharedTooltipTrigger
+      render={<span className="flex shrink-0" data-thread-panel-toggle />}
+      label={
+        threadPanelShortcutLabel
+          ? gt`Toggle thread details (${{ shortcut: threadPanelShortcutLabel }})`
+          : gt`Toggle thread details`
+      }
+      side="bottom"
+    >
+      {threadPanelPresentation === "popover" ? (
+        <PopoverTrigger handle={threadPanelPopoverHandle} render={threadPanelToggle} />
+      ) : (
+        threadPanelToggle
+      )}
+    </SharedTooltipTrigger>
   );
 }

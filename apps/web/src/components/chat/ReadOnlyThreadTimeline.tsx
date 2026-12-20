@@ -16,7 +16,7 @@ import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEnt
 import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
-import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
+import { type TimelineEntry, deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
 import type { ChatFileAttachment } from "~/types";
 
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -57,8 +57,6 @@ export function ReadOnlyThreadTimeline(props: {
   readonly children: (controls: { readonly scrollToEnd: () => void }) => ReactNode;
 }) {
   const { threadKey, projection } = props;
-  const listRef = useRef<LegendListRef | null>(null);
-  const { resolvedTheme } = useTheme();
   // The rest is what ChatView derives from the same projection.
   const [projectQuestionHistory] = useState(() => createQuestionHistoryProjector());
   const items = projectQuestionHistory(projection);
@@ -77,6 +75,48 @@ export function ReadOnlyThreadTimeline(props: {
   const workStartedAt =
     deriveActiveWorkStartedAt(activityRun, runtime, null) ?? runlessWorkStartedAt;
   const runningRunId = runtime?.activeRunId ?? null;
+  return (
+    <ThreadMessageTimeline
+      {...props}
+      entries={entries}
+      runs={projection.runs}
+      activityRun={activityRun}
+      isWorking={isWorking}
+      workStartedAt={workStartedAt}
+      runningRunId={runningRunId}
+      footer={props.renderFooter?.(items)}
+    />
+  );
+}
+
+export function ThreadMessageTimeline(
+  props: {
+    threadKey: string;
+    entries: readonly TimelineEntry[];
+    runs?: OrchestrationV2ThreadProjection["runs"];
+    activityRun?: ReturnType<typeof deriveThreadActivityRun>;
+    runningRunId?: OrchestrationV2ThreadProjection["runs"][number]["id"] | null;
+    isWorking?: boolean;
+    workStartedAt?: string | null;
+    footer?: ReactNode;
+    children: (controls: { scrollToEnd: () => void }) => ReactNode;
+  } & Partial<
+    Pick<
+      Parameters<typeof ReadOnlyThreadTimeline>[0],
+      "historyControls" | "turnItemSource" | "onImageExpand" | "onFileOpen" | "renderHtmlRender"
+    >
+  >,
+) {
+  const {
+    threadKey,
+    entries,
+    activityRun = null,
+    runningRunId = null,
+    isWorking = false,
+    workStartedAt = null,
+  } = props;
+  const listRef = useRef<LegendListRef | null>(null);
+  const { resolvedTheme } = useTheme();
   const follow = useTimelineFollow({
     legendListRef: listRef,
     composerTimelineInset: 0,
@@ -105,17 +145,17 @@ export function ReadOnlyThreadTimeline(props: {
             latestRun={activityRun}
             runningRunId={runningRunId}
             turnDiffSummaries={NO_TURN_DIFFS}
-            runs={projection.runs}
+            runs={props.runs ?? NO_TURN_DIFFS}
             routeThreadKey={threadKey}
             onOpenThread={ignore}
             supportsConversationRollback={false}
             onRevertToTurnCount={ignore}
             isRevertingCheckpoint={false}
-            onImageExpand={props.onImageExpand}
-            onFileOpen={props.onFileOpen}
-            onFileDownload={props.onFileOpen}
-            renderHtmlRender={props.renderHtmlRender}
-            turnItemSource={props.turnItemSource}
+            onImageExpand={props.onImageExpand ?? ignore}
+            onFileOpen={props.onFileOpen ?? ignore}
+            onFileDownload={props.onFileOpen ?? ignore}
+            {...(props.renderHtmlRender && { renderHtmlRender: props.renderHtmlRender })}
+            {...(props.turnItemSource && { turnItemSource: props.turnItemSource })}
             historyControls={props.historyControls}
             activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
             markdownCwd={undefined}
@@ -131,7 +171,7 @@ export function ReadOnlyThreadTimeline(props: {
             onIsAtEndChange={follow.onIsAtEndChangeStable}
             onViewportAttach={follow.attachTimelineViewport}
             onFooterGrow={follow.onTimelineFooterGrowStable}
-            footer={props.renderFooter?.(items) ?? null}
+            footer={props.footer ?? null}
           />
         </SideThreadsOpenContext>
         {follow.showScrollToBottom ? (

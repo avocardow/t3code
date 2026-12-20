@@ -26,7 +26,7 @@ export type Chat = {
   environmentId: ScopedThreadRef["environmentId"];
   ended: boolean;
   members: Member[];
-  messages: { author: string; text: string }[];
+  messages: { author: string; text: string; createdAt?: string }[];
   pending: Delivery[];
 };
 
@@ -176,7 +176,7 @@ function append(chat: Chat, text: string, sender?: Delivery) {
   const canOperate = readEnvironmentScope(chat.environmentId, AuthOrchestrationOperateScope);
   if (!canOperate && !sender) return;
   const author = sender?.name ?? "";
-  const messages = [...chat.messages, { author, text }];
+  const messages = [...chat.messages, { author, text, createdAt: new Date().toISOString() }];
   const targets = mentionedMembers(chat.members, text).filter(
     (m) => canOperate && m.id !== sender?.threadId,
   );

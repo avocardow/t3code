@@ -254,3 +254,36 @@ export function ChatCanvas({
     </ChatCanvasContext>
   );
 }
+
+export function useThreadPanelLayout(
+  chatCanvasStore: ChatCanvasStore,
+  detailsCardThread: ScopedThreadRef | null,
+  activeThreadRef: ScopedThreadRef | null,
+  rightPanelOpen: boolean,
+  canvasPreview: ChatCanvasPreview | null,
+) {
+  const threadPanelInlineOpen = useRightPanelStore((state) =>
+    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
+  );
+  // Selects only the mode, so canvas resizes rerender the chat view only when the
+  // card switches presentation.
+  const threadPanelPresentation = useStore(
+    chatCanvasStore,
+    (state) =>
+      resolveChatCanvasModel({
+        measurements: selectCanvasMeasurements(state, rightPanelOpen),
+        detailsCardMeasurement: state.detailsCardMeasurement,
+        threadRef: detailsCardThread,
+        preview: canvasPreview,
+        detailsCardInlineOpen: threadPanelInlineOpen,
+      }).detailsCardMode,
+  );
+  const threadPanelOpen = useRightPanelStore((state) =>
+    selectThreadPanelOpen(
+      state.threadPanelVisibilityByThreadKey,
+      activeThreadRef,
+      threadPanelPresentation,
+    ),
+  );
+  return { threadPanelPresentation, threadPanelOpen };
+}
