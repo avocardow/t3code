@@ -68,14 +68,14 @@ interface ComposerPrimaryActionsProps {
   preserveComposerFocusOnPointerDown?: boolean;
   isEditingQueuedMessage?: boolean;
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
-  onResume?: () => void;
-  onPreviousPendingQuestion: () => void;
+  onResume?: (() => void) | undefined;
+  onPreviousPendingQuestion: (() => void) | undefined;
   onInterrupt: () => void;
   stopRef?: Ref<ComposerStopHandle | null>;
   compactBeforeSendTokens?: number | null;
   hideCompactToggle?: boolean;
   keepFullHistory?: boolean;
-  onToggleKeepFullHistory?: () => void;
+  onToggleKeepFullHistory?: (() => void) | undefined;
 }
 
 const formatPendingPrimaryActionLabel = (

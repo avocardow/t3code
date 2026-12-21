@@ -9,7 +9,7 @@ const COMPOSER_RESTING_CONTROLS_ARRIVAL_DRIFT_PX = 4;
 export function useComposerRestingTransition(
   isCollapsed: boolean,
   restingControlsRef: React.RefObject<HTMLDivElement | null>,
-  onOverlayHeightChange: (height: number) => void,
+  onOverlayHeightChange: ((height: number) => void) | undefined,
   animationsActive: boolean,
   animationDurationMs: number,
 ) {
@@ -139,7 +139,7 @@ export function useComposerRestingTransition(
     const overlayRect = overlay?.getBoundingClientRect();
     const overlayHeight = overlayRect?.height ?? null;
     if (overlayHeight !== null) {
-      onOverlayHeightChange(overlayHeight);
+      onOverlayHeightChange?.(overlayHeight);
     }
     const nextPromptRect = prompt?.getBoundingClientRect() ?? null;
     const nextPromptTop = nextPromptRect?.top ?? null;

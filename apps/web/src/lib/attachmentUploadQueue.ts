@@ -80,7 +80,8 @@ function setUploadState(imageId: string, upload: AttachmentUploadState): void {
   }));
 }
 
-function clearUploadState(imageId: string): void {
+/** The caller now owns the pending upload and will delete it once all sends settle. */
+export function clearUploadState(imageId: string): void {
   useAttachmentUploadStore.setState((state) => {
     if (!(imageId in state.uploadsByImageId)) {
       return state;
@@ -133,7 +134,7 @@ function stampDraftFileUpload(job: DraftFileOwner, attachmentId: string): void {
     .setFileUpload(draftTarget, job.image.id, job.environmentId, attachmentId);
 }
 
-function deletePendingUpload(environmentId: EnvironmentId, attachmentId: string): void {
+export function deletePendingUpload(environmentId: EnvironmentId, attachmentId: string): void {
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
   deletePendingAttachmentUpload({
     registry: appAtomRegistry,

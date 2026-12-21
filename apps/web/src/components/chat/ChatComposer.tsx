@@ -1,3 +1,4 @@
+import * as Groups from "../groupMentions";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -490,11 +491,10 @@ export interface ChatComposerHandle {
     shownPendingApprovalIds: ReadonlyArray<RuntimeRequestId>;
   };
   validateProviderInput: (providerInput: string) => boolean;
-  setMultipleModelSelections: (selections: ReadonlyArray<ModelSelection>) => void;
+  setMultipleModelSelections: ((selections: ReadonlyArray<ModelSelection>) => void) | undefined;
 }
 
 export interface ChatComposerProps {
-  groupChat?: { name: string; participants: Extract<ComposerCommandItem, { type: "thread" }>[] };
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -568,7 +568,7 @@ export interface ChatComposerProps {
   resolvedTheme: "light" | "dark";
   settings: UnifiedSettings;
   keybindings: ResolvedKeybindingsConfig;
-  getShortcutContext: (eventTarget: EventTarget | null) => ShortcutMatchContext;
+  getShortcutContext: (eventTarget: EventTarget | null) => Partial<ShortcutMatchContext>;
   terminalOpen: boolean;
   gitCwd: string | null;
   pullRequestProjectId: ProjectId | null;
@@ -723,12 +723,12 @@ function createComposerCitationVoiceDraft(input: {
   };
 }
 
-export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
-  const { groupChat } = props;
-  const isGroup = groupChat !== undefined;
+type ComposerInput = (ChatComposerProps & { groupChat?: never }) | Groups.GroupComposerProps;
+export const ChatComposer = memo(function ChatComposer(props: ComposerInput) {
   const gt = useGT();
   const m = useMessages();
   const {
+    groupChat,
     composerDraftTarget,
     environmentId,
     canOperateThread,
@@ -819,6 +819,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     canMoveEditingQueuedMessageToStash,
     onMoveEditingQueuedMessageToStash,
   } = props;
+  const isGroup = !!groupChat;
   const {
     activePendingProgress: incomingPendingProgress,
     activePendingResolvedAnswers,
@@ -845,7 +846,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // A layout effect so the timeline never paints a held approval as answerable.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes held requests to the timeline without lifting per-keystroke typing state
   useLayoutEffect(() => {
-    onHeldRequestIdsChange(heldRequestIds);
+    onHeldRequestIdsChange?.(heldRequestIds);
   }, [heldRequestIds, onHeldRequestIdsChange]);
   const activePendingApproval =
     incomingPendingApproval && !heldRequestIds.has(incomingPendingApproval.requestId)
@@ -981,7 +982,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const handleMultipleModelSelectionsChangeStable = useStableCallback(
     (next: React.SetStateAction<ReadonlyArray<ModelSelection> | null>) => {
       cancelHeldSend();
-      setMultipleModelSelections(next);
+      setMultipleModelSelections?.(next);
     },
   );
   const nonPersistedComposerImageIds = attachmentDraft.nonPersistedImageIds;
@@ -1111,11 +1112,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const supportsPastedSecretFiles = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.pastedSecretFiles === true,
+    (config) => !isGroup && config?.pastedSecretFiles === true,
   );
   const permitted = useAtomValue(serverEnvironment.storePastedSecret.permissionAtom(environmentId));
-  const canStorePastedSecrets =
-    !isGroup && canOperateThread && permitted && supportsPastedSecretFiles;
+  const canStorePastedSecrets = canOperateThread && permitted && supportsPastedSecretFiles;
   const storeKey = useAtomCommand(serverEnvironment.storePastedSecret, {
     label: "store pasted secret",
     // Failure causes can contain the key.
@@ -1283,7 +1283,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
         : undefined))
     : undefined;
-  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const sessionEnvironment = isGroup ? null : environmentId;
+  const canManageProviders = useEnvironmentScope(sessionEnvironment, AuthProvidersManageScope);
   // One object per open, so a late close from an earlier wizard cannot clear a newer one.
   const [addProviderRequest, setAddProviderRequest] = useState<{
     environmentId: EnvironmentId;
@@ -1291,12 +1292,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const openAddProvider = useStableCallback(() => setAddProviderRequest({ environmentId }));
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
-  const managedPolicy = useManagedPolicy(environmentId);
+  const managedPolicy = useManagedPolicy(sessionEnvironment);
   // Same gate as Settings: a policy that allows no provider leaves nothing to add.
   const canAddProvider =
     canManageProviders && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
   const runtimeModeLimitsFor = runtimeModeLimitsTarget(
-    environmentId,
+    sessionEnvironment,
     draftRuntimeModeLimitsInstance(selectedProviderEntry?.instanceId, multipleModelSelections),
     gitCwd,
   );
@@ -1532,13 +1533,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerTerminalContexts.length === 0 &&
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
-  const linkedEnvironments = useLinkedEnvironments(environmentId);
-  const contextEnvironments = groupChat
+  const links = useLinkedEnvironments(environmentId);
+  const linkedEnvironments = groupChat
     ? new Map([
-        ...linkedEnvironments,
+        ...links,
         ...groupChat.participants.map((p) => [p.thread.environmentId, p.description] as const),
       ])
-    : linkedEnvironments;
+    : links;
   const {
     items: normalMenuItems,
     isLoading: isComposerMenuLoading,
@@ -1546,7 +1547,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   } = useComposerMenuItems({
     composerTrigger,
     environmentId,
-    linkedEnvironments,
+    linkedEnvironments: links,
     gitCwd,
     activeThreadId,
     pullRequestProjectId,
@@ -1571,35 +1572,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
   });
 
-  let composerMenuItems = normalMenuItems;
-  if (groupChat && composerTrigger) {
-    const { participants, name } = groupChat;
-    const keys = new Set(participants.map((p) => scopedThreadKey(p.thread)));
-    composerMenuItems = normalMenuItems.filter(
-      (item) =>
-        item.type !== "model" &&
-        item.type !== "slash-command" &&
-        (item.type !== "thread" || !keys.has(scopedThreadKey(item.thread))),
-    );
-    if (composerTrigger.kind === "path") {
-      const query = composerTrigger.query.toLowerCase();
-      const matches = participants.filter((p) => p.label.toLowerCase().includes(query));
-      const first = participants[0];
-      if (
-        first &&
-        "everyone".startsWith(query) &&
-        !participants.some((p) => p.label === "everyone")
-      ) {
-        matches.push({
-          ...first,
-          id: "group-all-participants",
-          label: "@everyone",
-          description: name,
-        });
-      }
-      composerMenuItems = [...matches, ...composerMenuItems];
-    }
-  }
+  const composerMenuItems =
+    groupChat && composerTrigger
+      ? Groups.groupMenuItems(groupChat, composerTrigger, normalMenuItems)
+      : normalMenuItems;
   const composerMenuOpen = Boolean(composerTrigger);
   const composerMenuSearchKey = composerTrigger
     ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
@@ -1852,7 +1828,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     importContextFragmentStable,
   } = useComposerContextImport({
     environmentId,
-    linkedEnvironments: contextEnvironments,
+    linkedEnvironments,
     activeThread,
     activeThreadId,
     composerDraftTarget,
@@ -2095,7 +2071,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return;
       setComposerCursor(nextCursor);
       updateTrigger(trigger);
-      onChangeActivePendingUserInputCustomAnswer(
+      onChangeActivePendingUserInputCustomAnswer?.(
         activePendingProgress.activeQuestion.id,
         nextPrompt,
         nextCursor,
@@ -2230,7 +2206,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
-      onRemoveEditingQueuedAttachment(attachmentId);
+      onRemoveEditingQueuedAttachment?.(attachmentId);
     }
     for (const attachment of attachmentChanges.queuedAttachmentsToRestore) {
       onRestoreEditingQueuedAttachment?.(attachment);
@@ -2303,7 +2279,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     };
     const activePendingQuestion = activePendingProgress?.activeQuestion;
     if (activePendingQuestion && activePendingUserInput) {
-      onChangeActivePendingUserInputCustomAnswer(
+      onChangeActivePendingUserInputCustomAnswer?.(
         activePendingQuestion.id,
         next.text,
         nextCursor,
@@ -2658,11 +2634,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         setComposerHighlightedItemId(null);
     },
   );
-  function scopedRecord(record: ThreadContextRecord) {
-    return isGroup
-      ? { ...record, contextId: toKindScopedComposerContextId("thread", scopedThreadKey(record)) }
-      : record;
-  }
   const onSelectComposerItem = (item: ComposerCommandItem) => {
     if (speechInput.freezesEditor || composerSelectLockRef.current) return;
     composerSelectLockRef.current = true;
@@ -2827,10 +2798,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (item.type === "thread") {
       if (trigger.kind !== "path") return;
       const everyone = groupChat && item.id === "group-all-participants";
-      const shell = readThreadShell(item.thread);
+      const shell = groupChat ? null : readThreadShell(item.thread);
       if (!shell && !groupChat) return;
       const records = (everyone ? groupChat.participants : [item]).map((p) =>
-        scopedRecord(threadContextRecord(p.thread, isGroup ? p.label : shell!.title)),
+        shell
+          ? threadContextRecord(p.thread, shell.title)
+          : Groups.groupThreadRecord(threadContextRecord(p.thread, p.label)),
       );
       const replacement = records
         .map((record) => formatInlineContextReference(threadContextReference(record)) + " ")
@@ -3069,7 +3042,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       promptRef.current.trim().length === 0 &&
       !composerDraftHasUserContent(getComposerDraft(composerDraftTarget)) &&
       countPreparingComposerImages(attachmentTargetKey) === 0 &&
-      onSteerNextQueuedMessage()
+      onSteerNextQueuedMessage?.()
     ) {
       return true;
     }
@@ -3077,7 +3050,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (showResumeAction && !activePendingProgress && promptRef.current.trim().length === 0) {
       event?.preventDefault();
       if (isSendBusy || environmentUnavailable !== null) return false;
-      onResume();
+      onResume?.();
       return true;
     }
     const submission = submitComposerDraft({
@@ -3212,7 +3185,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       return;
     }
-    onCompactContext();
+    onCompactContext?.();
   };
   const compactThreadContextStable = useStableCallback(compactThreadContext);
   const expandMobileComposer = () => {
@@ -3336,7 +3309,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     toggleStashMenuStable,
   } = useComposerStash({
     environmentId,
-    linkedEnvironments: contextEnvironments,
+    linkedEnvironments,
     composerDraftTarget,
     promptRef,
     readAttachmentDraft: () => ({
@@ -3414,7 +3387,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
-  const composerControls = !isGroup && (
+  const messageTitle = groupChat?.name ?? activeThread?.title;
+  const composerControls = !groupChat && (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
         environmentId={environmentId}
@@ -3477,7 +3451,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerReviewComments.length === 0 &&
     composerThreadContexts.length === 0 &&
     composerEnvironmentContexts.length === 0;
-  const codexFeedbackOffered = selectedProvider === "codex" && multipleModelSelections === null;
+  const codexFeedbackOffered =
+    !isGroup && selectedProvider === "codex" && multipleModelSelections === null;
   const commandRunsLocally = composerRunsDraftLocally({
     text: prompt,
     commandText: composerSendState.trimmedPrompt,
@@ -3487,6 +3462,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       props.onUsageLimitsCommand !== undefined && !composerDraftHasNonPromptContent(composerDraft),
     codexFeedback: codexFeedbackOffered,
     fork:
+      !isGroup &&
       !isEditingQueuedMessage &&
       pendingApprovals.length === 0 &&
       incomingPendingUserInputs.length === 0 &&
@@ -3548,7 +3524,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     <Button
                       size="xs"
                       variant="ghost"
-                      onClick={() => handleRuntimeModeChange(runtimeModeCeilingFallback)}
+                      onClick={() => handleRuntimeModeChange?.(runtimeModeCeilingFallback)}
                     >
                       <T>
                         Switch to{" "}
@@ -4338,11 +4314,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const records = refs.flatMap((ref) => {
       // The agent reads a linked machine's thread itself, like the `@` picker's; any other
       // machine's comes in as its transcript.
-      if (
-        !isGroup &&
-        ref.environmentId !== environmentId &&
-        !linkedEnvironments.has(ref.environmentId)
-      ) {
+      if (!isGroup && ref.environmentId !== environmentId && !links.has(ref.environmentId)) {
         void importDroppedThread(
           ref,
           () => isActive() && attachmentTargetKeyRef.current === attachmentTargetKey,
@@ -4350,7 +4322,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return [];
       }
       const record = droppedThreadContextRecord(ref, readThreadShell(ref));
-      return record ? [scopedRecord(record)] : [];
+      return record ? [isGroup ? Groups.groupThreadRecord(record) : record] : [];
     });
     if (records.length === 0) return;
     if (questionAttachmentTarget !== null) {
@@ -4983,7 +4955,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           <ReadAloudBar />
-          {showComposerTopDrawer ? (
+          {!groupChat && showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
                 {pendingUserInputs.length > 0 ? (
@@ -5092,7 +5064,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPointerDown={(event) => event.preventDefault()}
                     onClick={(event) => {
                       event.stopPropagation();
-                      if (showResumeAction) onResume();
+                      if (showResumeAction) onResume?.();
                       else if (props.resumeCompactionTokens !== null && !props.keepFullHistory)
                         expandMobileComposer();
                       else submitComposer();
@@ -5191,7 +5163,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </DeferredComposerCommandMenuLayer>
 
               <div className="contents" inert={speechInput.freezesEditor || undefined}>
-                {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
+                {!groupChat && !isComposerCollapsedMobile && !!queuedTiles?.length && (
                   <ComposerQueuedAttachmentRow
                     attachments={queuedTiles}
                     environmentId={environmentId}
@@ -5222,11 +5194,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     answeringQuestion={activePendingProgress !== null}
                     // Switching threads lands focus here, so the label names the thread.
                     ariaLabel={
-                      groupChat
-                        ? gt`Message ${{ title: groupChat.name }}`
-                        : activeThread
-                          ? gt`Message ${{ title: activeThread.title }}`
-                          : gt({ context: "noun, label of the message input" })`Message`
+                      messageTitle !== undefined
+                        ? gt`Message ${{ title: messageTitle }}`
+                        : gt({ context: "noun, label of the message input" })`Message`
                     }
                     suggestionListId={composerSuggestionListId}
                     activeSuggestionId={

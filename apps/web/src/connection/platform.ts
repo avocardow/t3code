@@ -903,7 +903,7 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
       }).pipe(
         Effect.andThen(
           Effect.promise(async () => {
-            const { clearGroupChatsEnvironment } = await import("../components/groupChat");
+            const { clearGroupChatsEnvironment } = await import("../components/groupChatStorage");
             await clearGroupChatsEnvironment(environmentId);
           }),
         ),

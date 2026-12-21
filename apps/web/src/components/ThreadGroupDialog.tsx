@@ -1,21 +1,21 @@
-import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { useEnvironmentsWithScope } from "../state/session";
 import { useEnvironmentIdentities } from "../state/environments";
+import { PickerRowContent } from "./ui/picker-row-content";
 import { GroupMemberIcon } from "./GroupMemberIdentity";
 import { useAtomValue } from "@effect/atom-react";
 import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
+import { threadGroupName, threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon, MessagesSquareIcon } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, useTransition } from "react";
 import { create } from "zustand";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -36,7 +36,7 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
-import { useChats, activeChat, changeParticipants, renameChat } from "./groupChat";
+import * as Group from "./groupChat";
 import { ThreadGroupIcon } from "./ProjectFavicon";
 
 // The full Lucide set loads only when a group is edited.
@@ -45,7 +45,7 @@ const GroupIconEditor = lazy(() => import("./ThreadGroupIconEditor"));
 type Thread = EnvironmentThreadShell;
 type GroupRequest =
   | { kind: "add"; threads: readonly Thread[] }
-  | { kind: "rename" | "dissolve"; threads: readonly Thread[]; group: ThreadGroup };
+  | { kind: "rename" | "dissolve"; group: ThreadGroup };
 
 type Request = GroupRequest | { kind: "participants"; group: ThreadGroup };
 const useRequest = create<{ request: (Request & { key: string }) | null }>(() => ({
@@ -100,14 +100,16 @@ export function useSetThreadGroups() {
   const gt = useGT();
   const m = useMessages();
   const setGroup = useOrchestrationCommand(threadEnvironment.setGroup, { reportFailure: false });
-  return async (changes: readonly GroupChange[]): Promise<readonly GroupChange[]> => {
-    const moves = changes.filter(({ thread, group }) => thread.group?.id !== group?.id);
-    const removed = threadGroups(moves.map(({ thread }) => ({ thread, group: thread.group })));
-    const added = threadGroups(moves);
-    for (const [id, threads] of removed) {
-      const chat = activeChat(id);
-      if (!chat) continue;
-      if (chat.members.length - threads.length < 2 || chat.pending.length) {
+  return async (
+    changes: readonly GroupChange[],
+    receipts?: Map<EnvironmentId, number>,
+  ): Promise<readonly GroupChange[]> => {
+    const moved: Thread[] = [];
+    for (const { thread, group } of changes)
+      if (thread.group && thread.group.id !== group?.id) moved.push(thread);
+    for (const [id, threads] of threadGroups(moved)) {
+      const chat = Group.activeChat(id);
+      if (chat && !canRemove(chat, threads.length)) {
         toastManager.add({
           type: "error",
           title: gt`Wait for replies and keep at least two participants, or end the group chat.`,
@@ -115,7 +117,6 @@ export function useSetThreadGroups() {
         return changes;
       }
     }
-    const updates = [...removed, ...added].filter(([id]) => activeChat(id));
     const results = await Promise.all(
       changes.map(({ thread, group }) =>
         setGroup({
@@ -124,15 +125,12 @@ export function useSetThreadGroups() {
         }),
       ),
     );
-    if (updates.length) {
-      const succeeded = new Set(
-        changes.filter((_, index) => results[index]?._tag === "Success").map((c) => c.thread),
-      );
-      for (const [id, entries] of updates) {
-        const moved = entries.map((c) => c.thread).filter((t) => succeeded.has(t));
-        if (moved.length) await changeParticipants(id, moved, removed.get(id) === entries);
-      }
-    }
+    if (receipts)
+      results.forEach((result, i) => {
+        if (result._tag !== "Success") return;
+        const host = changes[i]!.thread.environmentId;
+        receipts.set(host, Math.max(receipts.get(host) ?? 0, result.value.sequence));
+      });
     const failed = results.find((result) => result._tag === "Failure");
     if (failed) {
       toastManager.add({
@@ -208,7 +206,6 @@ function ThreadGroupDialog({ request, close }: { request: GroupRequest; close: (
         : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
     const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
     if (failed.length === 0) {
-      if (request.kind === "rename" && target) renameChat(target);
       close();
       return;
     }
@@ -299,16 +296,12 @@ function ThreadGroupDialog({ request, close }: { request: GroupRequest; close: (
                       onClick={() => void apply(g)}
                       className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
                     >
-                      {activeChat(g.id) ? (
-                        <>
-                          <MessagesSquareIcon
-                            aria-hidden
-                            className="size-4 shrink-0 text-info-foreground"
-                          />
-                          <span className="sr-only">
-                            <T>Group chat</T>
-                          </span>
-                        </>
+                      {Group.activeChat(g.id) ? (
+                        <MessagesSquareIcon
+                          role="img"
+                          aria-label={gt`Group chat`}
+                          className="size-4 shrink-0 text-info-foreground"
+                        />
                       ) : (
                         <ThreadGroupIcon
                           icon={g.icon}
@@ -346,35 +339,38 @@ function ThreadGroupDialog({ request, close }: { request: GroupRequest; close: (
   );
 }
 
+function canRemove(chat: Group.ChatEntry, count: number) {
+  return !chat.pending.length && Group.activeMembers(chat).length - count >= 2;
+}
+
 function ParticipantPicker({ group, close }: { group: ThreadGroup; close: () => void }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
-  const [busy, setBusy] = useState(false);
-  const chat = useChats((chats) => chats.find((c) => c.id === group.id && !c.ended));
+  const [busy, change] = useTransition();
+  const chat = Group.useChats((chats) => chats.find((c) => c.id === group.id && !c.ended));
   const setGroups = useSetThreadGroups();
-  const hosts = useEnvironmentIdentities();
+  const hosts = new Map(useEnvironmentIdentities().map((e) => [e.environmentId, e.label]));
   const threads = useAtomValue(visibleThreadsAtom);
   const allowed = useEnvironmentsWithScope(threads, AuthOrchestrationOperateScope);
   if (!chat) return null;
+  const removable = canRemove(chat, 1);
+  const move = (thread: Thread, group: ThreadGroup | null) =>
+    change(async () => {
+      await setGroups([{ thread, group }]);
+    });
   const search = query.trim().toLowerCase();
-  const rows = threads
-    .filter(
-      (t) =>
-        t.archivedAt === null &&
-        (t.group?.id === group.id ||
-          (!t.group &&
-            allowed.has(t.environmentId) &&
-            readEnvironmentThreadGroupsEnabled(t.environmentId))) &&
-        t.title.toLowerCase().includes(search),
-    )
-    .toSorted((a, b) => Number(b.group?.id === group.id) - Number(a.group?.id === group.id));
+  const addable = new Set([...allowed].filter(readEnvironmentThreadGroupsEnabled));
+  const members: Thread[] = [];
+  const available: Thread[] = [];
+  for (const t of threads) {
+    if (t.archivedAt !== null || (search && !t.title.toLowerCase().includes(search))) continue;
+    if (t.group?.id === group.id) members.push(t);
+    else if (!t.group && available.length < 100 && addable.has(t.environmentId)) available.push(t);
+    if (members.length === 100) break;
+  }
+  const results = members.concat(available).slice(0, 100);
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) close();
-      }}
-    >
+    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
       <DialogPopup className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
@@ -391,34 +387,25 @@ function ParticipantPicker({ group, close }: { group: ThreadGroup; close: () => 
             onChange={(event) => setQuery(event.target.value)}
           />
           <div className="mt-2 max-h-[50vh] overflow-y-auto">
-            {rows.slice(0, 100).map((thread) => {
-              const ref = scopeThreadRef(thread.environmentId, thread.id);
+            {results.map((thread) => {
+              const ref = Group.memberRef(thread);
               const joined = thread.group?.id === group.id;
               return (
                 <div key={scopedThreadKey(ref)} className="flex items-center gap-2 py-1.5">
-                  <GroupMemberIcon threadRef={ref} />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm">{thread.title}</div>
-                    <div className="truncate text-xs text-muted-foreground">
-                      {hosts.find((h) => h.environmentId === thread.environmentId)?.label}
-                    </div>
-                  </div>
+                  <PickerRowContent
+                    icon={<GroupMemberIcon threadRef={ref} />}
+                    title={<span className="truncate text-sm">{thread.title}</span>}
+                    description={
+                      <span className="truncate text-xs text-muted-foreground">
+                        {hosts.get(thread.environmentId)}
+                      </span>
+                    }
+                  />
                   <Button
                     size="sm"
                     variant={joined ? "ghost" : "outline"}
-                    disabled={
-                      busy ||
-                      !allowed.has(thread.environmentId) ||
-                      (joined && (chat.members.length <= 2 || !!chat.pending.length))
-                    }
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        await setGroups([{ thread, group: joined ? null : group }]);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
+                    disabled={busy || !allowed.has(thread.environmentId) || (joined && !removable)}
+                    onClick={() => move(thread, joined ? null : group)}
                   >
                     {joined ? <T>Remove</T> : <T>Add</T>}
                   </Button>

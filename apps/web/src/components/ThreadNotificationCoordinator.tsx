@@ -1,4 +1,4 @@
-import { activeChat, isMember } from "./groupChat";
+import { activeChat, activeMember, pendingFor } from "./groupChat";
 import { matchesGroupRun } from "./groupChatTransport";
 import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -393,12 +393,9 @@ export function startThreadNotifications(
           const run = state.raw.latestRunId;
           if (group && group.muted && run) {
             const ref = { environmentId, threadId };
-            if (group.members.some((m) => m.lastRunId === run && isMember(m, ref))) return;
-            const ids = new Set<string>();
-            for (const turn of group.pending)
-              if (turn.environmentId === environmentId && turn.threadId === threadId)
-                ids.add(turn.messageId);
-            if (ids.size && (await matchesGroupRun(ref, run, ids).catch(() => false))) return;
+            if (activeMember(group, ref)?.lastRunId === run) return;
+            const turn = pendingFor(group, ref);
+            if (turn && (await matchesGroupRun(turn, run).catch(() => false))) return;
           }
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);

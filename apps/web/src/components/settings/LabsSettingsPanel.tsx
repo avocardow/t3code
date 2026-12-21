@@ -163,7 +163,7 @@ function BoringSidebarRow() {
 }
 
 function ThreadGroupsRow() {
-  const [latest] = useChats();
+  const latest = useChats((chats) => chats[0]?.id);
   const navigate = useNavigate();
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -185,11 +185,7 @@ function ThreadGroupsRow() {
       }
     >
       {latest && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void navigate(groupChatRoute(latest.id))}
-        >
+        <Button variant="outline" size="sm" onClick={() => void navigate(groupChatRoute(latest))}>
           <T>Group chats</T>
         </Button>
       )}

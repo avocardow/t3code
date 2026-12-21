@@ -1,14 +1,4 @@
-import { openThreadGroupDialog } from "../ThreadGroupDialog";
-import {
-  BellOffIcon,
-  BellIcon,
-  DownloadIcon,
-  UsersIcon,
-  CheckIcon as SelectedIcon,
-} from "lucide-react";
-import { downloadPlanAsTextFile } from "../../proposedPlan";
-import { useNavigate, useLocation } from "@tanstack/react-router";
-import { useSidebarMobile } from "../ui/sidebar";
+import { useParams } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -40,6 +30,9 @@ import type { ProjectIconColor, ScopedProjectRef, ThreadGroup } from "@t3tools/c
 import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
+  DownloadIcon,
+  UsersIcon,
+  CheckIcon,
   ClockIcon,
   ChevronDownIcon,
   CircleCheckIcon,
@@ -54,7 +47,7 @@ import {
 } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { groupChatRoute, useChats, updateChat, exportChat } from "../groupChat";
+import { useChats, setChatOptions, exportChat, messageCount } from "../groupChat";
 import { ThreadGroupIcon } from "../ProjectFavicon";
 import { projectIconTintClassName } from "../../projectIconColors";
 import {
@@ -76,6 +69,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
   Menu,
+  MenuCheckboxItem,
   MenuItem,
   MenuPopup,
   MenuSeparator,
@@ -269,7 +263,8 @@ export function SidebarThreadGroup(props: {
   timestampFormat: TimestampFormat;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
-  onEdit: (action: "rename" | "dissolve" | "end-chat" | "create-chat") => void;
+  onEdit: (action: "rename" | "dissolve" | "participants") => void;
+  onChat: (group: ThreadGroup, action: "open" | "create" | "end") => void;
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
@@ -277,17 +272,6 @@ export function SidebarThreadGroup(props: {
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
-  const chat = useChats((chats) => chats.find((c) => c.id === group.id && !c.ended));
-  const isChat = !!chat;
-  const unread =
-    chat &&
-    !chat.muted &&
-    chat.messages.slice(chat.read ?? chat.messages.length).some((message) => message.author);
-  const navigate = useNavigate();
-  const { isMobile, setOpenMobile } = useSidebarMobile();
-  const selected = useLocation({
-    select: (location) => location.pathname === "/group-chat/" + group.id,
-  });
   const settled = section === "settled";
   const snoozed = section === "snoozed";
   // Pinning promotes snoozed and settled threads, so those sections do not offer it.
@@ -352,6 +336,9 @@ export function SidebarThreadGroup(props: {
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
   const [cutOffName, setCutOffName] = useState<string | null>(null);
+  const chat = useChats((chats) => chats.find((c) => c.id === group.id && !c.ended));
+  const unread = chat && !chat.muted && chat.read !== undefined && chat.read < messageCount(chat);
+  const selected = useParams({ strict: false, select: (params) => params.chatId === group.id });
   const chevron = (
     <ChevronDownIcon className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")} />
   );
@@ -408,7 +395,7 @@ export function SidebarThreadGroup(props: {
         setMenuOpen(true);
       }}
     >
-      {isChat ? (
+      {chat ? (
         <button
           type="button"
           aria-label={group.name}
@@ -425,42 +412,29 @@ export function SidebarThreadGroup(props: {
         data-sidebar-parent={
           section === "active" || section === "pinned" ? undefined : `shelf:${section}`
         }
-        aria-expanded={isChat ? undefined : !collapsed}
+        aria-expanded={chat ? undefined : !collapsed}
         aria-current={selected ? "page" : undefined}
-        onClick={
-          isChat
-            ? () => {
-                if (isMobile) setOpenMobile(false);
-                void navigate(groupChatRoute(group.id));
-              }
-            : props.onToggle
-        }
+        onClick={chat ? () => props.onChat(group, "open") : props.onToggle}
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          selected
-            ? "bg-sidebar-row-active text-sidebar-foreground"
-            : active
-              ? "text-sidebar-foreground"
-              : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+          active || selected
+            ? "text-sidebar-foreground"
+            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+          selected && "bg-sidebar-row-active",
         )}
       >
-        {isChat ? (
-          <>
-            <span className="relative shrink-0 text-info-foreground">
-              <MessagesSquareIcon aria-hidden className="size-4" />
-              {unread && !selected && (
-                <span className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-info-foreground ring-1 ring-sidebar">
-                  <span className="sr-only">
-                    <T>Unread</T>
-                  </span>
-                </span>
-              )}
-            </span>
-            <span className="sr-only">
-              <T>Group chat</T>
-            </span>
-          </>
+        {chat ? (
+          <span className="relative shrink-0 text-info-foreground">
+            <MessagesSquareIcon role="img" aria-label={gt`Group chat`} className="size-4" />
+            {unread && !selected && (
+              <span
+                role="img"
+                aria-label={gt`Unread`}
+                className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-info-foreground ring-1 ring-sidebar"
+              />
+            )}
+          </span>
         ) : (
           chevron
         )}
@@ -561,7 +535,7 @@ export function SidebarThreadGroup(props: {
               }
             : {})}
         >
-          {isChat ? null : destinations.length > 1 ? (
+          {destinations.length > 1 ? (
             <MenuSub>
               <MenuSubTrigger>
                 <SquarePenIcon />
@@ -591,7 +565,7 @@ export function SidebarThreadGroup(props: {
               <T>New thread in group</T>
             </MenuItem>
           )}
-          {isChat ? null : <MenuSeparator />}
+          <MenuSeparator />
           {pinnable ? (
             <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
               {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
@@ -651,30 +625,17 @@ export function SidebarThreadGroup(props: {
           <MenuSeparator />
           {chat ? (
             <>
-              <MenuItem
-                disabled={!props.canEdit}
-                onClick={() => openThreadGroupDialog({ kind: "participants", group })}
-              >
+              <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("participants")}>
                 <UsersIcon />
                 <T>Manage participants</T>
               </MenuItem>
-              <MenuItem
-                onClick={() =>
-                  updateChat(group.id, (current) => ({ ...current, muted: !current.muted }))
-                }
+              <MenuCheckboxItem
+                variant="switch"
+                checked={!chat.muted}
+                onCheckedChange={(enabled) => setChatOptions(group.id, { muted: !enabled })}
               >
-                {chat.muted ? (
-                  <>
-                    <BellIcon />
-                    <T>Unmute group chat</T>
-                  </>
-                ) : (
-                  <>
-                    <BellOffIcon />
-                    <T>Mute group chat</T>
-                  </>
-                )}
-              </MenuItem>
+                {gt`Notifications`}
+              </MenuCheckboxItem>
               <MenuSub>
                 <MenuSubTrigger>
                   <MessagesSquareIcon />
@@ -684,33 +645,24 @@ export function SidebarThreadGroup(props: {
                   {[0, 2, 4, 8, 16].map((limit) => (
                     <MenuItem
                       key={limit}
-                      onClick={() =>
-                        updateChat(group.id, (current) => ({ ...current, replyLimit: limit }))
-                      }
+                      onClick={() => setChatOptions(group.id, { replyLimit: limit })}
                     >
                       {limit}
-                      {limit === (chat.replyLimit ?? 8) && <SelectedIcon />}
+                      {limit === (chat.replyLimit ?? 8) && <CheckIcon />}
                     </MenuItem>
                   ))}
                 </MenuSubPopup>
               </MenuSub>
-              <MenuItem
-                onClick={() =>
-                  downloadPlanAsTextFile(
-                    chat.name.replace(/[^\p{L}\p{N} _-]/gu, "_") + ".md",
-                    exportChat(chat),
-                  )
-                }
-              >
+              <MenuItem onClick={() => void exportChat(chat.id)}>
                 <DownloadIcon />
-                <T>Export group chat</T>
+                <span className="truncate">{gt`Export ${{ label: chat.name }}`}</span>
               </MenuItem>
               <MenuSeparator />
             </>
           ) : (
             <MenuItem
               disabled={!props.canEdit || members.length < 2}
-              onClick={() => props.onEdit("create-chat")}
+              onClick={() => props.onChat(group, "create")}
             >
               <MessagesSquareIcon />
               {gt`Create group chat`}
@@ -722,10 +674,10 @@ export function SidebarThreadGroup(props: {
           </MenuItem>
           <MenuItem
             disabled={!props.canEdit}
-            onClick={() => props.onEdit(isChat ? "end-chat" : "dissolve")}
+            onClick={() => (chat ? props.onChat(group, "end") : props.onEdit("dissolve"))}
           >
             <UngroupIcon />
-            {isChat ? <T>End group chat</T> : <T>Ungroup threads</T>}
+            {chat ? <T>End group chat</T> : <T>Ungroup threads</T>}
           </MenuItem>
         </MenuPopup>
       </Menu>

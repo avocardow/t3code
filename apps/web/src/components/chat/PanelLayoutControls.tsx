@@ -42,10 +42,19 @@ export interface PanelLayoutControlsProps {
   onToggleRightPanel: () => void;
 }
 
+type ThreadPanelOnly = Partial<PanelLayoutControlsProps> &
+  Pick<
+    PanelLayoutControlsProps,
+    "threadPanelOpen" | "threadPanelPresentation" | "onToggleThreadPanel"
+  > & {
+    showTerminalControl: false;
+    showRightPanelControl: false;
+  };
+
 export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
-  showRightPanelControl = true,
+  showRightPanelControl,
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
@@ -60,7 +69,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
-}: PanelLayoutControlsProps) {
+}: PanelLayoutControlsProps | ThreadPanelOnly) {
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
   const closeFromPanelByPointer = useRef(false);
@@ -127,7 +136,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
-      {showRightPanelControl ? (
+      {showRightPanelControl !== false ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}
           label={

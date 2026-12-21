@@ -56,6 +56,7 @@ function measureTransitionWidths(element: HTMLElement, transitions: CSSTransitio
 
 export function ChatCanvas({
   store,
+  header,
   threadRef,
   preview,
   composerOverlayElement,
@@ -65,6 +66,7 @@ export function ChatCanvas({
   ...props
 }: Omit<ComponentProps<"div">, "className" | "style" | "ref"> & {
   store: ChatCanvasStore;
+  header?: React.ReactNode;
   /** Beside the canvas, so it decides which remembered width the first layout uses. */
   rightPanelOpen: boolean;
   /** The thread whose details card sits on the canvas; other threads' measurements are stale. */
@@ -219,6 +221,7 @@ export function ChatCanvas({
       : null;
   return (
     <ChatCanvasContext value={context}>
+      {header}
       <div
         {...props}
         ref={elementRef}
@@ -253,37 +256,4 @@ export function ChatCanvas({
       </div>
     </ChatCanvasContext>
   );
-}
-
-export function useThreadPanelLayout(
-  chatCanvasStore: ChatCanvasStore,
-  detailsCardThread: ScopedThreadRef | null,
-  activeThreadRef: ScopedThreadRef | null,
-  rightPanelOpen: boolean,
-  canvasPreview: ChatCanvasPreview | null,
-) {
-  const threadPanelInlineOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
-  );
-  // Selects only the mode, so canvas resizes rerender the chat view only when the
-  // card switches presentation.
-  const threadPanelPresentation = useStore(
-    chatCanvasStore,
-    (state) =>
-      resolveChatCanvasModel({
-        measurements: selectCanvasMeasurements(state, rightPanelOpen),
-        detailsCardMeasurement: state.detailsCardMeasurement,
-        threadRef: detailsCardThread,
-        preview: canvasPreview,
-        detailsCardInlineOpen: threadPanelInlineOpen,
-      }).detailsCardMode,
-  );
-  const threadPanelOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(
-      state.threadPanelVisibilityByThreadKey,
-      activeThreadRef,
-      threadPanelPresentation,
-    ),
-  );
-  return { threadPanelPresentation, threadPanelOpen };
 }

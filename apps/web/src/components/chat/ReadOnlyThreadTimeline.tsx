@@ -17,9 +17,10 @@ import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
-import { type TimelineEntry, deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
+import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
 import type { ChatFileAttachment } from "~/types";
 
+import type { ChatComposerProps } from "./ChatComposer";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import { ScrollToEndButton } from "./TimelineOverlays";
@@ -55,7 +56,7 @@ export function ReadOnlyThreadTimeline(props: {
   readonly renderHtmlRender: (row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode;
   readonly renderFooter?: (items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => ReactNode;
   /** What stands below the timeline, where the composer would. */
-  readonly children: (controls: { readonly scrollToEnd: () => void }) => ReactNode;
+  readonly children: (controls: TimelineControls) => ReactNode;
 }) {
   const { threadKey, projection } = props;
   // The rest is what ChatView derives from the same projection.
@@ -69,23 +70,23 @@ export function ReadOnlyThreadTimeline(props: {
     nodes: projection.nodes,
     plans: projection.plans,
   });
-  return (
-    <ThreadMessageTimeline {...props} entries={entries} footer={props.renderFooter?.(items)} />
-  );
+  const footer = props.renderFooter?.(items);
+  return <ThreadMessageTimeline {...props} timelineEntries={entries} footer={footer} />;
 }
 
+export type TimelineControls = Pick<
+  ChatComposerProps,
+  "onPageScrollKeyDown" | "onPageScrollKeyUp" | "onPageScrollRelease"
+> & { readonly scrollToEnd: () => void };
+
 type ReadOnlyProps = Parameters<typeof ReadOnlyThreadTimeline>[0];
+type TimelineProps = React.ComponentProps<typeof MessagesTimeline>;
 export function ThreadMessageTimeline(
   props: Pick<ReadOnlyProps, "threadKey" | "children" | "onImageExpand" | "onFileOpen"> &
-    Partial<
-      Pick<ReadOnlyProps, "projection" | "historyControls" | "turnItemSource" | "renderHtmlRender">
-    > &
-    Pick<React.ComponentProps<typeof MessagesTimeline>, "citationScope" | "onCiteAssistantText"> & {
-      entries: readonly TimelineEntry[];
-      footer?: ReactNode;
-    },
+    Partial<Omit<ReadOnlyProps, "attachmentUrls" | "renderFooter">> &
+    Pick<TimelineProps, "timelineEntries" | "footer" | "onCiteAssistantText">,
 ) {
-  const { threadKey, entries, projection } = props;
+  const { threadKey, timelineEntries: entries, projection, onCiteAssistantText } = props;
   const listRef = useRef<LegendListRef | null>(null);
   const { resolvedTheme } = useTheme();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
@@ -125,10 +126,7 @@ export function ThreadMessageTimeline(
             runningRunId={runningRunId}
             turnDiffSummaries={NO_TURN_DIFFS}
             runs={projection?.runs ?? NO_TURN_DIFFS}
-            {...(props.onCiteAssistantText && {
-              onCiteAssistantText: props.onCiteAssistantText,
-              citationScope: props.citationScope,
-            })}
+            {...(onCiteAssistantText && { onCiteAssistantText })}
             routeThreadKey={threadKey}
             onOpenThread={ignore}
             supportsConversationRollback={false}
@@ -137,8 +135,8 @@ export function ThreadMessageTimeline(
             onImageExpand={props.onImageExpand}
             onFileOpen={props.onFileOpen}
             onFileDownload={props.onFileOpen}
-            {...(props.renderHtmlRender && { renderHtmlRender: props.renderHtmlRender })}
-            {...(props.turnItemSource && { turnItemSource: props.turnItemSource })}
+            renderHtmlRender={props.renderHtmlRender}
+            turnItemSource={props.turnItemSource}
             historyControls={props.historyControls}
             activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
             markdownCwd={undefined}
@@ -161,7 +159,12 @@ export function ThreadMessageTimeline(
           <ScrollToEndButton summary={null} bottom={4} onScrollToEnd={scrollToEnd} />
         ) : null}
       </div>
-      {props.children({ scrollToEnd })}
+      {props.children({
+        scrollToEnd,
+        onPageScrollKeyDown: follow.onComposerPageScrollKeyDownStable,
+        onPageScrollKeyUp: follow.onComposerPageScrollKeyUpStable,
+        onPageScrollRelease: follow.onComposerPageScrollReleaseStable,
+      })}
     </>
   );
 }

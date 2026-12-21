@@ -6,15 +6,12 @@ import { useProject, useQuietThreadShellSelector } from "../state/entities";
 import { useProjectIconFallbacks } from "../state/projects";
 import { ProjectFavicon } from "./ProjectFavicon";
 
-export function GroupMemberIdentity({
-  threadRef,
-  handle,
-  compact = false,
-}: {
+export function GroupMemberIdentity(props: {
   threadRef: ScopedThreadRef | null;
   handle: string;
   compact?: boolean;
 }) {
+  const { threadRef, handle, compact } = props;
   const title = useQuietThreadShellSelector(threadRef, (thread) => thread?.title.trim()) || handle;
   return (
     <>
@@ -38,13 +35,9 @@ export function GroupMemberIcon({ threadRef }: { threadRef: ScopedThreadRef | nu
   );
   const settings = useClientSettings(selectProjectGroupingSettings);
   const fallbacks = useProjectIconFallbacks(project, settings);
-  return (
-    <span aria-hidden className="shrink-0">
-      {project ? (
-        <ProjectFavicon project={project} fallbackProjects={fallbacks} className="size-4" />
-      ) : (
-        <MessagesSquareIcon className="size-4" />
-      )}
-    </span>
+  return project ? (
+    <ProjectFavicon project={project} fallbackProjects={fallbacks} className="size-4 shrink-0" />
+  ) : (
+    <MessagesSquareIcon aria-hidden className="size-4 shrink-0" />
   );
 }

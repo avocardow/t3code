@@ -16,7 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon, MessagesSquareIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -63,12 +63,13 @@ interface ChatHeaderProps {
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
-  onOpenThread: (threadId: ThreadId) => void;
+  onOpenThread?: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
-  onEditGroup?: (() => void) | undefined;
+  titleIcon?: React.ReactNode;
+  titleDialog?: { label: string; open: () => void } | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
 
@@ -94,7 +95,8 @@ export const ChatHeader = memo(function ChatHeader({
   rightPanelOpen,
   onNewThreadInProject,
   onOpenProjectSettings,
-  onEditGroup,
+  titleIcon,
+  titleDialog,
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
@@ -345,7 +347,7 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        {parentThreadLink ? (
+        {parentThreadLink && onOpenThread ? (
           <>
             <WorkspaceBreadcrumbItem>
               <SharedTooltipTrigger
@@ -378,12 +380,7 @@ export const ChatHeader = memo(function ChatHeader({
           </>
         ) : null}
         <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
-          {onEditGroup && (
-            <MessagesSquareIcon
-              aria-hidden
-              className="me-1.5 size-4 shrink-0 text-info-foreground"
-            />
-          )}
+          {titleIcon}
           {renamingTitle !== null ? (
             <input
               autoFocus
@@ -405,19 +402,17 @@ export const ChatHeader = memo(function ChatHeader({
               onFocus={(event) => event.currentTarget.select()}
               onKeyDown={handleRenameKeyDown}
             />
-          ) : isServerThread || onEditGroup ? (
+          ) : isServerThread || titleDialog ? (
             <SharedTooltipTrigger
               render={
                 <button
                   ref={titleButtonRef}
                   type="button"
                   aria-label={
-                    onEditGroup
-                      ? gt`Edit group`
-                      : gt`Thread actions for ${{ title: activeThreadTitle }}`
+                    titleDialog?.label ?? gt`Thread actions for ${{ title: activeThreadTitle }}`
                   }
-                  aria-haspopup={onEditGroup ? "dialog" : "menu"}
-                  onClick={onEditGroup ?? openMenuFromTitle}
+                  aria-haspopup={titleDialog ? "dialog" : "menu"}
+                  onClick={titleDialog?.open ?? openMenuFromTitle}
                   onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
                   className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />

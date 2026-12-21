@@ -209,30 +209,22 @@ export function isThreadTriageAction(action: string): boolean {
 export function buildGroupMenuItems(
   state: {
     readonly grouped: boolean;
-    readonly selection?: readonly { readonly environmentId: string }[];
+    readonly canCreateChat?: boolean;
     readonly groups: ReadonlyArray<ThreadGroup>;
     readonly disabled?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
-  const { grouped, groups, selection } = state;
+  const { grouped, groups } = state;
   const lock = state.disabled ? { disabled: true } : {};
-  if (selection && selection.length >= 2) {
-    return [
-      {
-        id: "groups",
-        label: resolve(msg("Group")),
-        icon: "list-tree",
-        ...lock,
-        children: [
-          { id: "group", label: resolve(msg("Add to group")), ...lock },
-          { id: "create-group-chat", label: resolve(msg("Create group chat")), ...lock },
-          ...(grouped
-            ? [{ id: "ungroup" as const, label: resolve(msg("Remove from group")), ...lock }]
-            : []),
-        ],
-      },
+  if (state.canCreateChat) {
+    const children: ContextMenuItem<GroupMenuId>[] = [
+      { id: "group", label: resolve(msg("Add to group")), ...lock },
+      { id: "create-group-chat", label: resolve(msg("Create group chat")), ...lock },
     ];
+    if (grouped)
+      children.push({ id: "ungroup", label: resolve(msg("Remove from group")), ...lock });
+    return [{ id: "groups", label: resolve(msg("Group")), icon: "list-tree", children, ...lock }];
   }
   return [
     groups.length === 0

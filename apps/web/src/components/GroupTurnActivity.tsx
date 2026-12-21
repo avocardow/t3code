@@ -1,16 +1,16 @@
-import type { MessageId, ScopedThreadRef } from "@t3tools/contracts";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { SquareIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useConnectedEnvironmentIds } from "../state/environments";
-import { useQuietThreadProjection, useQuietThreadShell } from "../state/entities";
+import { useEnvironmentConnected } from "../state/environments";
+import { useAtomValue } from "@effect/atom-react";
+import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
-import { stopChat } from "./groupChat";
+import { stopChat, type GroupTurn } from "./groupChat";
 import { threadRelationshipStatusLabel } from "./chat/ThreadRelationshipIcon";
-import { selectGroupTurn } from "./groupChatTransport";
+import { groupTurnAtom } from "./groupChatTransport";
 import { Button } from "./ui/button";
 
 export type LiveReply = {
@@ -18,19 +18,16 @@ export type LiveReply = {
   itemId: string | undefined;
   model: string | undefined;
 };
-export function GroupTurnActivity({
-  chatId,
-  turn,
-  children,
-}: {
+export function GroupTurnActivity(props: {
   chatId: string;
-  turn: ScopedThreadRef & { messageId: MessageId; name: string };
+  turn: GroupTurn;
   children?: (reply: LiveReply) => ReactNode;
 }) {
+  const { chatId, turn, children } = props;
   const { messageId, name } = turn;
   const gt = useGT();
   const m = useMessages();
-  const connected = useConnectedEnvironmentIds().includes(turn.environmentId);
+  const connected = useEnvironmentConnected(turn.environmentId);
   const allowed = useEnvironmentScope(turn.environmentId, AuthOrchestrationOperateScope);
   const shell = useQuietThreadShell(turn);
   const stream = useEnvironmentSettings(
@@ -39,32 +36,21 @@ export function GroupTurnActivity({
       resolveProjectSettings(settings, shell?.projectId ?? null).settings.responseStreamingMode ===
       "paragraph",
   );
-  const projection = useQuietThreadProjection(turn)?.projection;
-  const { run, answer, thinking, steered } =
-    selectGroupTurn(projection, turn.threadId, messageId) ?? {};
+  const { run, itemId, thinking, steered } = useAtomValue(groupTurnAtom(turn)) ?? {};
   const active = run && run.status !== "queued" && shell?.runtime?.activeRunId === run.id;
-  const approval = active && shell.hasPendingApprovals;
-  const input = active && shell.hasPendingUserInput;
-  const label = !connected
+  const warning = !connected
     ? m(msg("Offline"))
-    : approval
+    : active && shell.hasPendingApprovals
       ? m(msg("Pending Approval"))
-      : input
+      : active && shell.hasPendingUserInput
         ? m(msg("Awaiting Input"))
-        : thinking
-          ? gt`Thinking`
-          : run?.status === "running"
-            ? m(msg("Working"))
-            : threadRelationshipStatusLabel(run?.status ?? "queued", m);
+        : null;
+  const label =
+    warning ??
+    (thinking ? gt`Thinking` : threadRelationshipStatusLabel(run?.status ?? "queued", m));
   const activity = (
     <span className="ms-auto inline-flex shrink-0 items-center gap-1.5 text-xs font-normal">
-      <span
-        className={
-          !connected || approval || input ? "text-warning-foreground" : "text-muted-foreground"
-        }
-      >
-        {label}
-      </span>
+      <span className={warning ? "text-warning-foreground" : "text-muted-foreground"}>{label}</span>
       {allowed && connected && !steered && (
         <Button
           size="icon-xs"
@@ -80,7 +66,7 @@ export function GroupTurnActivity({
   return children
     ? children({
         activity,
-        itemId: stream ? answer?.id : undefined,
+        itemId: stream ? itemId : undefined,
         model: run?.modelSelection?.model,
       })
     : activity;

@@ -2990,6 +2990,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   };
 
+  const handleGroupChat = useStableCallback(
+    async (group: ThreadGroup, action: "open" | "create" | "end") => {
+      if (action !== "open") {
+        const members = readThreadShells().filter(
+          (t) => t.group?.id === group.id && (action === "end" || t.archivedAt === null),
+        );
+        if (!checkThreadOperations(members, undefined, messages)) return;
+        if (action === "end") {
+          if (!(await endChat(group.id))) return;
+          void setThreadGroups(ungrouped(members));
+        } else if (members.length < 2 || !(await registerChat(group, members))) return;
+      }
+      if (isMobile && action !== "end") setOpenMobile(false);
+      void router.navigate(groupChatRoute(group.id));
+    },
+  );
+
   const handleMultiSelectContextMenu = useStableCallback(
     async (position: { x: number; y: number }, source: ContextMenuSource) => {
       const api = readLocalApi();
@@ -3109,9 +3126,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...(groups
                 ? buildGroupMenuItems(
                     {
-                      selection: selectedThreads.some((t) => t.group && activeChat(t.group.id))
-                        ? []
-                        : selectedThreads,
+                      canCreateChat:
+                        count >= 2 &&
+                        !selectedThreads.some((t) => t.group && activeChat(t.group.id)),
                       grouped: selectedThreads.some((thread) => thread.group),
                       groups,
                       disabled: !canOperateThreads(selectedThreads),
@@ -3156,16 +3173,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (clicked.value === "create-group-chat") {
         const id = randomUUID();
         const group = { id, name: gt`Group chat ${{ suffix: id.slice(0, 4) }}` };
-        const failed = await setThreadGroups(selectedThreads.map((thread) => ({ thread, group })));
+        const receipts = new Map<EnvironmentId, number>();
+        const failed = await setThreadGroups(
+          selectedThreads.map((thread) => ({ thread, group })),
+          receipts,
+        );
         if (failed.length === 0) {
           clearSelection();
-          await registerChat(group, selectedThreads);
-          if (isMobile) setOpenMobile(false);
-          void router.navigate(groupChatRoute(group.id));
+          await registerChat(group, selectedThreads, receipts);
+          void handleGroupChat(group, "open");
         } else {
-          const moved = selectedThreads.filter(
-            (thread) => !failed.some((change) => change.thread === thread),
-          );
+          const unchanged = new Set(failed.map((c) => c.thread));
+          const moved = selectedThreads.filter((thread) => !unchanged.has(thread));
           await setThreadGroups(
             moved.map((thread) => ({ thread: { ...thread, group }, group: thread.group ?? null })),
           );
@@ -4306,29 +4325,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               if (isMobile) setOpenMobile(false);
                               void handleNewThread(projectRef, { group: outline.group });
                             }}
-                            onEdit={async (kind) => {
-                              if (kind === "create-chat" || kind === "end-chat") {
-                                const group = outline.group;
-                                const ending = kind === "end-chat";
-                                const members = readThreadShells().filter(
-                                  (t) =>
-                                    t.group?.id === group.id && (ending || t.archivedAt === null),
-                                );
-                                if (
-                                  (!ending && members.length < 2) ||
-                                  !checkThreadOperations(members, undefined, messages)
-                                )
-                                  return;
-                                if (ending) {
-                                  if (!(await endChat(group.id))) return;
-                                  void setThreadGroups(ungrouped(members));
-                                } else {
-                                  if (!(await registerChat(group, members))) return;
-                                  if (isMobile) setOpenMobile(false);
-                                }
-                                void router.navigate(groupChatRoute(group.id));
-                                return;
-                              }
+                            onChat={handleGroupChat}
+                            onEdit={(kind) => {
                               const members = threads.filter(
                                 (t) => t.group?.id === outline.group.id && t.archivedAt === null,
                               );
@@ -4336,7 +4334,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 openThreadGroupDialog({
                                   kind,
                                   group: outline.group,
-                                  threads: members,
                                 });
                             }}
                           />,

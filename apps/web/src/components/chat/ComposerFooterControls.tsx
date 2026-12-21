@@ -222,14 +222,14 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   preserveComposerFocusOnPointerDown?: boolean;
   isEditingQueuedMessage: boolean;
   onSubmitMessage: React.MouseEventHandler<HTMLButtonElement>;
-  onResume: () => void;
-  onPreviousPendingQuestion: () => void;
+  onResume: (() => void) | undefined;
+  onPreviousPendingQuestion: (() => void) | undefined;
   onInterrupt: () => void;
   stopRef: React.Ref<ComposerStopHandle | null>;
   compactBeforeSendTokens: number | null;
   hideCompactToggle: boolean;
   keepFullHistory: boolean;
-  onToggleKeepFullHistory: () => void;
+  onToggleKeepFullHistory: (() => void) | undefined;
 }) {
   return (
     <>

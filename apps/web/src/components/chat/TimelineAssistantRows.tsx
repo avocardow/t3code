@@ -1,4 +1,5 @@
-import { mentionParticipant } from "../groupChatReply";
+import { ComposerHandleContext } from "../../composerHandleContext";
+import { mentionParticipant } from "../groupMentions";
 import { GroupTurnActivity, type LiveReply } from "../GroupTurnActivity";
 import { GroupMemberIdentity } from "../GroupMemberIdentity";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
@@ -16,7 +17,7 @@ import {
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useState } from "react";
+import { Fragment, use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
@@ -41,7 +42,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 type AssistantRow = Extract<TimelineRow, { kind: "message" }>;
 export function AssistantTimelineRow({ row }: { row: AssistantRow }) {
   const author = row.message.groupAuthor;
-  if (author?.chatId && author.threadRef)
+  if (row.message.streaming && author?.chatId && author.threadRef)
     return (
       <GroupTurnActivity
         chatId={author.chatId}
@@ -56,30 +57,33 @@ export function AssistantTimelineRow({ row }: { row: AssistantRow }) {
 function AssistantRowBody({ row, live }: { row: AssistantRow; live?: LiveReply }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const author = row.message.groupAuthor;
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
-    row.message.streaming ? (row.message.groupAuthor?.threadRef ?? ctx.threadRef) : null,
+    row.message.streaming ? (author?.threadRef ?? ctx.threadRef) : null,
     live?.itemId ?? row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
-  const author = row.message.groupAuthor;
+  const Container = author ? "article" : "div";
+  const Bubble = author ? "div" : Fragment;
+  const Footer = author ? "footer" : Fragment;
+  const bubbleClass =
+    author &&
+    cn(
+      "w-fit max-w-full rounded-2xl rounded-ss-md bg-(--speaker)/7 px-3 py-2.5 ring-1 ring-inset ring-(--speaker)/20 sm:px-4 sm:py-3 dark:bg-(--speaker)/10",
+      author.accent,
+    );
   const model = live?.model ?? author?.model;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const emptyResponse = !row.message.streaming && text.trim().length === 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
 
   return (
-    <div className={cn("relative min-w-0", !author && "px-1 py-0.5")}>
-      <div
-        className={cn(
-          author
-            ? [
-                "w-fit max-w-full rounded-2xl rounded-ss-md bg-(--speaker)/7 px-3 py-2.5 ring-1 ring-inset ring-(--speaker)/20 sm:px-4 sm:py-3 dark:bg-(--speaker)/10",
-                author.accent,
-              ]
-            : "contents",
-        )}
-      >
+    <Container
+      aria-label={author?.name}
+      className={cn("relative min-w-0", !author && "px-1 py-0.5")}
+    >
+      <Bubble {...(bubbleClass && { className: bubbleClass })}>
         {author ? (
           <h3
             className={cn(
@@ -90,10 +94,7 @@ function AssistantRowBody({ row, live }: { row: AssistantRow; live?: LiveReply }
           >
             <GroupMemberIdentity threadRef={author.threadRef} handle={author.name} />
             {model && (
-              <span className="min-w-0 truncate font-normal text-muted-foreground">
-                {"· "}
-                {model}
-              </span>
+              <span className="min-w-0 truncate font-normal text-muted-foreground">· {model}</span>
             )}
             {live?.activity}
           </h3>
@@ -165,17 +166,19 @@ function AssistantRowBody({ row, live }: { row: AssistantRow; live?: LiveReply }
             <AssistantStatusBadge status="interrupted" />
           </div>
         ) : null}
-      </div>
-      {row.showAssistantMeta ? (
-        <AssistantMessageMeta
-          className="mt-1.5"
-          projectedItem={row.projectedItem}
-          message={row.message}
-          showCopyButton={row.showAssistantCopyButton}
-          copyStreaming={row.assistantCopyStreaming}
-        />
-      ) : null}
-    </div>
+      </Bubble>
+      <Footer>
+        {row.showAssistantMeta ? (
+          <AssistantMessageMeta
+            className="mt-1.5"
+            projectedItem={row.projectedItem}
+            message={row.message}
+            showCopyButton={row.showAssistantCopyButton}
+            copyStreaming={row.assistantCopyStreaming}
+          />
+        ) : null}
+      </Footer>
+    </Container>
   );
 }
 
@@ -321,6 +324,10 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const author = message.groupAuthor;
+  const chatId = !message.streaming && !projectedItem && author?.chatId;
+  const composer = chatId ? use(ComposerHandleContext) : null;
+
   return (
     <div
       className={cn(
@@ -339,11 +346,14 @@ function AssistantMessageMeta({
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
+      {chatId && (
+        <ReplyButton reply={() => mentionParticipant(composer, chatId, author.threadRef)} />
+      )}
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
-      {!message.streaming && (projectedItem || message.groupAuthor?.replyChatId) ? (
-        <AssistantReplyButton message={message} itemId={projectedItem?.sourceItemId} />
+      {!message.streaming && projectedItem ? (
+        <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
@@ -360,23 +370,12 @@ function AssistantMessageMeta({
   );
 }
 
-function AssistantReplyButton({
-  message,
-  itemId,
-}: {
-  message: ChatMessage;
-  itemId: TurnItemId | undefined;
-}) {
+function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemId: TurnItemId }) {
   const ctx = use(TimelineRowCtx);
-  const gt = useGT();
   const { threadRef, onReplyToResponse } = ctx;
-  const author = message.groupAuthor;
-  if (!author?.replyChatId && (!threadRef || !onReplyToResponse || !message.text.trim()))
-    return null;
+  if (!threadRef || !onReplyToResponse || !message.text.trim()) return null;
 
   const reply = (ownerDocument: Document) => {
-    if (author?.replyChatId) return mentionParticipant(author.replyChatId, author.name);
-    if (!threadRef || !onReplyToResponse || !itemId) return;
     // The meta row can sit below trailing tool rows, so the message may be virtualized away.
     const source = [
       ...ownerDocument.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
@@ -397,6 +396,11 @@ function AssistantReplyButton({
     );
   };
 
+  return <ReplyButton reply={reply} />;
+}
+
+function ReplyButton({ reply }: { reply: (ownerDocument: Document) => void }) {
+  const gt = useGT();
   return (
     <SharedTooltipTrigger
       render={
